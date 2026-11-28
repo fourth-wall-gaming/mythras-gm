@@ -79,6 +79,7 @@ import mythras_engine as eng
 import mythras_effects as fx
 import world_tools as wt
 import adventure_tools as at
+import template_tools as tt
 import storyline_tools as st
 from score_tools import deep_merge, validate_score
 
@@ -3606,7 +3607,8 @@ def cmd_tick(args):
         settle = _cascade(driver, args.campaign)
         activated = settle["activated_agendas"]
         if (settle["activated_agendas"] or settle["cancelled_beats"]
-                or settle["retired_facts"]):
+                or settle["retired_facts"] or settle["started_templates"]
+                or settle["spent_templates"]):
             agendas = _campaign_agendas(driver, args.campaign)
 
         clocks = {a["id"]: a["clock"]["filled"] for a in agendas}
@@ -3638,6 +3640,9 @@ def cmd_tick(args):
          "from": eng.format_time_key(was) if was is not None else None,
          "now": args.to, "time_index": now,
          "activated_agendas": activated,
+         "started_templates": settle["started_templates"],
+         "spent_templates": settle["spent_templates"],
+         "unreachable_templates": settle["unreachable_templates"],
          "cancelled_beats": settle["cancelled_beats"],
          "retired_facts": settle["retired_facts"],
          "pc_locations": pc_places,
@@ -3911,6 +3916,15 @@ def _cascade(driver, campaign_id, established=()):
                 _set_attr(driver, "myth-agenda", ch["agenda"],
                           "myth-agenda-clock-filled", ch["clock_to"], quote=False)
             report["agenda_changes"].append(ch)
+
+    # adventure templates: start what is due, spend what has finished
+    camp = _get_entity(driver, "myth-campaign", campaign_id, ["myth-time-index"])
+    report.update(_template_settle(driver, campaign_id, (camp or {}).get("myth-time-index")))
+    if report["started_templates"] or report["spent_templates"]:
+        flat = [{"id": a["id"], "title": a["title"], "status": a["status"],
+                 "clock": dict(a["clock"]), "priority": a["priority"],
+                 "holder": (a.get("holder") or {}).get("id")}
+                for a in _campaign_agendas(driver, campaign_id)]
 
     # knowledge-gated activations (idempotent)
     edges = _flatten_edges(_knowledge_edges(driver, campaign_id))
@@ -6673,6 +6687,7 @@ def build_parser():
             if "--campaign" in action.option_strings:
                 action.required = False
     at.add_parsers(sub)
+    tt.add_parsers(sub)
     st.add_parsers(sub)
     _install_aliases(sub)
     return p
@@ -6706,6 +6721,7 @@ def main():
 
 
 at.install(globals())
+tt.install(globals())
 st.install(globals())
 
 if __name__ == "__main__":

@@ -156,3 +156,90 @@ def test_round_trip_of_a_running_template(throwaway_database, tmp_path):
     call("export-campaign", campaign=c, output=str(out))
     meta, _ = campaign_io._parse_md(next((out / "adventures").glob("*.md")))
     assert meta["status"] == "running" and meta["started_at"] == "d2/day"
+
+
+# ---------------------------------------------------------------------------
+# The database: starting, ticking and spending
+# ---------------------------------------------------------------------------
+
+def imported(tmp_path, start, **kw):
+    ids = write_package(tmp_path / "pkg", start, **kw)
+    return call("import-campaign", path=str(tmp_path / "pkg"))["id"], ids
+
+
+def due_ids(t):
+    return [b["id"] for b in t["due_beats"]]
+
+
+@pytest.fixture
+def db(throwaway_database):
+    if throwaway_database is None:
+        pytest.skip("TypeDB required")
+
+
+def test_pinned_start_fires_offscreen(db, tmp_path):
+    c, ids = imported(tmp_path, {"at": "d2/day"})
+    assert call("tick", campaign=c, to="d1/night")["started_templates"] == []
+    t = call("tick", campaign=c, to="d2/day")
+    assert [s["id"] for s in t["started_templates"]] == [ids["tpl"]]
+    assert beat(c, ids["b1"])["when"] == "d3/night"
+    assert call("get-agenda", campaign=c, id=ids["agenda"])["agenda"]["status"] == "active"
+    t = call("tick", campaign=c, to="d3/night")
+    assert ids["b1"] in due_ids(t) and ids["b1"] in t["offscreen"]
+
+
+def test_waiting_never_fires(db, tmp_path):
+    c, ids = imported(tmp_path, {"needs": [{"contact": "LOC"}]})
+    t = call("tick", campaign=c, to="d40/day")
+    assert t["started_templates"] == [] and ids["b1"] not in due_ids(t)
+    assert beat(c, ids["b1"])["status"] == "pending"
+    assert call("get-agenda", campaign=c, id=ids["agenda"])["agenda"]["status"] == "dormant"
+
+
+def test_contact_start_and_clamp(db, tmp_path):
+    c, ids = imported(tmp_path, {"needs": {"any": [{"contact": "LOC"}]}}, beat_when="+0/dawn")
+    call("tick", campaign=c, to="d5/dusk")
+    call("move-character", id=ids["pc"], location=ids["loc"])
+    t = call("tick", campaign=c, to="d5/dusk")
+    assert [s["id"] for s in t["started_templates"]] == [ids["tpl"]]
+    assert t["started_templates"][0]["clamped"] == [ids["b1"]]
+    assert ids["b1"] in t["onscreen"]           # never backdated: it fires now, and they are there
+
+
+def test_start_refuses_twice(db, tmp_path):
+    c, ids = imported(tmp_path, {"needs": [{"contact": "LOC"}]})
+    s = call("start-template", campaign=c, id=ids["tpl"], at="d2/day")
+    assert s["started_at"] == "d2/day" and s["woken_agendas"] == [ids["agenda"]]
+    call("start-template", campaign=c, id=ids["tpl"], ok=False)
+    call("tick", campaign=c, to="d3/day")
+    assert beat(c, ids["b1"])["when"] == "d3/night"   # a second tick does not restart it
+
+
+def test_clock_beat_works_after_start(db, tmp_path):
+    c, ids = imported(tmp_path, {"at": "d0/day"})
+    call("tick", campaign=c, to="d0/day")
+    call("advance-agenda", id=ids["agenda"], by=2)
+    assert ids["b2"] in due_ids(call("tick", campaign=c, to="d0/dusk"))
+
+
+def test_spent_when_agendas_final(db, tmp_path):
+    c, ids = imported(tmp_path, {"at": "d0/day"})
+    call("tick", campaign=c, to="d0/day")
+    call("set-agenda-status", id=ids["agenda"], status="thwarted")
+    t = call("tick", campaign=c, to="d0/dusk")
+    assert [s["id"] for s in t["spent_templates"]] == [ids["tpl"]]
+    assert call("tick", campaign=c, to="d0/night")["spent_templates"] == []   # once
+
+
+def test_unreachable_reported(db, tmp_path):
+    c, ids = imported(tmp_path, {"needs": [{"contact": "CHAR"}]})
+    call("update-character", id=ids["char"], status="dead")
+    t = call("tick", campaign=c, to="d1/day")
+    assert t["unreachable_templates"][0]["cannot_happen"] == [ids["char"]]
+    assert t["started_templates"] == []
+
+
+def test_no_templates_is_quiet(db):
+    c = call("create-campaign", name="No templates")["id"]
+    t = call("tick", campaign=c, to="d1/day")
+    assert t["started_templates"] == [] and t["unreachable_templates"] == []
