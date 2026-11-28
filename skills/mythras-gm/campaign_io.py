@@ -858,6 +858,17 @@ def _check_adventures(tree, idmap):
         if missing:
             gm.fail(f"adventure {name!r} names ids this package does not contain: "
                     + ", ".join(missing))
+    for b in tree["beats"]:
+        if (b.get("when") or "").startswith("+"):
+            # A template's relative time: it gets a real one when it starts.
+            b["offset"], b["when"] = b["when"], None
+        if b.get("offset"):
+            try:
+                eng.parse_offset(b["offset"])
+            except ValueError as e:
+                gm.fail(f"beat {b.get('title')!r}: {e}")
+            if not b.get("template"):
+                gm.fail(f"beat {b.get('title')!r} has a relative time but no template")
     known = {t["id"] for t in tree["adventures"]}
     for r in tree["agendas"] + tree["beats"]:
         if r.get("template") and r["template"] not in known:
@@ -1073,14 +1084,6 @@ def import_campaign(path, new_name=None, new_ids=False):
             # index is never trusted over the string. Two beats survived a
             # calendar change carrying indices from the old one: they read
             # correctly everywhere and would have fired two days early.
-            if b.get("when", "").startswith("+"):
-                # A template's relative time: it gets a real one when it starts.
-                b["offset"], b["when"] = b["when"], None
-            if b.get("offset"):
-                try:
-                    eng.parse_offset(b["offset"])
-                except ValueError as e:
-                    gm.fail(f"beat {b.get('title')!r}: {e}")
             if b.get("when"):
                 try:
                     b["time_index"] = eng.parse_time_key(b["when"])
