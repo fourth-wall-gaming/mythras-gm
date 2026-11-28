@@ -3529,6 +3529,7 @@ def cmd_forecast(args):
         agendas = _campaign_agendas(driver, args.campaign)
         beats = _campaign_beats(driver, args.campaign)
         pc_ids, pc_places = _pc_presence(driver, args.campaign)
+        templates = _templates_near(driver, args.campaign)
 
     live = {a["id"]: a for a in agendas if a["status"] in ("active", "pending")}
     pending = [b for b in beats
@@ -3570,7 +3571,8 @@ def cmd_forecast(args):
          "arc": arc,
          "thread": thread,
          "silent_agendas": silent,
-         "silent_count": len(silent)})
+         "silent_count": len(silent),
+         "templates": templates})
 
 
 def cmd_tick(args):
@@ -5635,6 +5637,10 @@ def cmd_get_context(args):
                  "place": b["place_name"], "agenda": b["agenda_title"],
                  "staging": eng.beat_staging(b, pc_places, pc_ids)}
                 for b in eng.due_beats(pending, now, clocks)]
+
+        # Prepared adventures within the players' reach: what to pitch first,
+        # and what may start the moment they step into it.
+        result["templates"] = _templates_near(driver, args.campaign)
 
         # The lore index is a big static block. In compact mode skip it
         # entirely (use list-lore on demand); only emit it for full context.

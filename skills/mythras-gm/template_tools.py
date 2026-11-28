@@ -172,6 +172,41 @@ def install(ns):
                     report['spent_templates'].append({'id': t['id'], 'title': t['title']})
         return report
 
+    def summary(t):
+        return {k: t[k] for k in ('id', 'title', 'status', 'summary', 'start', 'started_at')}
+
+    def near(driver, cid, pc=None):
+        """Waiting and running templates whose places, cast or start touch the players.
+
+        With `pc`, near that one character; otherwise near the played PCs.
+        """
+        templates = [t for t in campaign_templates(driver, cid) if t['status'] != 'spent']
+        if not templates:
+            return []
+        if pc:
+            rows = ns['_fetch'](driver, f'''
+                match
+                  $c isa myth-character, has id "{esc(pc)}";
+                  (located: $c, location: $l) isa myth-presence;
+                  $l has id $li;
+                fetch {{ "li": $li }};''')
+            places = {r['li'] for r in rows}
+            people = set()
+            for lid in places:
+                people |= {r['ci'] for r in ns['_fetch'](driver, f'''
+                    match
+                      $l isa myth-location, has id "{esc(lid)}";
+                      (located: $c, location: $l) isa myth-presence;
+                      $c isa myth-character, has id $ci;
+                    fetch {{ "ci": $ci }};''')} - {pc}
+        else:
+            w = world(driver, cid)
+            places, people = w['places'], w['people']
+        reach = places | people
+        return [summary(t) for t in templates
+                if reach & (set(t['places']) | set(t['cast']) | set(eng.start_targets(t['start'])))]
+
+    ns['_templates_near'] = near
     ns['_campaign_templates'] = campaign_templates
     ns['_template_record'] = record
     ns['_template_world'] = world
@@ -200,7 +235,42 @@ def install(ns):
                    'guidance': 'It runs on the clock now. Tick to play it; its beats stage '
                                'onscreen or offscreen from presence like any other.'})
 
+    def list_templates(args):
+        with ns['get_driver']() as driver:
+            if args.near:
+                rows = near(driver, args.campaign, args.near)
+            else:
+                rows = [summary(t) for t in campaign_templates(driver, args.campaign)]
+        if args.status:
+            rows = [r for r in rows if r['status'] == args.status]
+        ns['out']({'success': True, 'templates': rows})
+
+    def get_template(args):
+        with ns['get_driver']() as driver:
+            t = record(driver, args.id) if available(driver) else None
+            if not t:
+                ns['fail'](f"No adventure template '{args.id}'")
+
+            def named(etype, ids):
+                return [{'id': i, 'name': (ns['_get_entity'](driver, etype, i, []) or {}).get('name')}
+                        for i in ids]
+            agendas = [ns['_agenda_record'](driver, a) for a in t['agendas']]
+            beats = [ns['_beat_record'](driver, b) for b in t['beats']]
+            t.update({
+                'agendas': [{'id': a['id'], 'title': a['title'], 'status': a['status'],
+                             'clock': a.get('clock')} for a in agendas if a],
+                'beats': sorted(({k: b.get(k) for k in ('id', 'title', 'status', 'when', 'offset',
+                                                         'trigger', 'place_name', 'summary')}
+                                 for b in beats if b),
+                                key=lambda b: (b['when'] is None, b['when'] or '', b['offset'] or '')),
+                'cast': named('myth-character', t['cast']),
+                'places': named('myth-location', t['places']),
+                'plan': named('myth-lore', t['plan'])})
+        ns['out']({'success': True, **t})
+
     ns['cmd_start_template'] = start_template
+    ns['cmd_list_templates'] = list_templates
+    ns['cmd_get_template'] = get_template
 
 
 def add_parsers(sub):
@@ -211,3 +281,10 @@ def add_parsers(sub):
                                 help='Start a waiting adventure template: fix its times and wake its agendas'))
     p.add_argument('--id', required=True, help='the template id')
     p.add_argument('--at', help="anchor time key (default: the pinned `at`, else now), e.g. 'd5/day'")
+    p = campaign(sub.add_parser('list-templates',
+                                help='Prepared adventure templates: waiting, running or spent'))
+    p.add_argument('--status', choices=('waiting', 'running', 'spent'))
+    p.add_argument('--near', help='a character id: only templates whose places, cast or start are near them')
+    p = campaign(sub.add_parser('get-template',
+                                help='One adventure template in full: start, agendas, beats, cast, places, plan'))
+    p.add_argument('--id', required=True, help='the template id')

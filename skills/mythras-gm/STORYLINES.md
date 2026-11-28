@@ -105,6 +105,67 @@ finished adventures, and `--status active --started D` adopts the one being
 played, keeping the arc already loaded. Splitting a party copies its saga and
 adventures to both halves.
 
+## Adventure templates
+
+A **template** is a prepared adventure that belongs to no storyline: a villain
+and their agenda, a cast, places, beats and the SCENARIO.md preparation, kept
+in the campaign and written in time relative to its **start**. It is how a
+world is populated with things that can happen, and the first thing to pitch.
+
+The words: a **saga** is one storyline's story; an **adventure** is what a
+storyline is playing, taken up from a template or prepared for it alone; it
+runs in **acts** made of **situations**. A **scenario**, in a published book,
+is a template: *And Then the Dragons Came* is one pinned to d-3.
+
+In the package, `adventures/<slug>.md` holds the template; its agendas and
+beats are ordinary files carrying `template: <id>`, and a beat's `when` may be
+an offset, `+N/watch`:
+
+```yaml
+id: "myth-template-drowned-trade"
+title: "The Drowned Trade"
+status: "waiting"                       # waiting | running | spent
+start: {"needs": {"any": [{"contact": "myth-loc-..."}, {"contact": "myth-char-..."}]}}
+agendas: ["myth-agenda-..."]
+cast: ["myth-char-..."]
+places: ["myth-loc-..."]
+plan: ["myth-lore-..."]
+```
+
+- **The start** is either `at` (a time key: the campaign pins it) or `needs`:
+  `fact` (true in the world), `knows` (`{who, fact}`) and `contact` (a played
+  PC is at the place or with the person). Conditions are ANDed; `any:` is
+  allowed only over `contact`. Ids must resolve, or the import refuses.
+- **Waiting**, its agendas are dormant and its beats have no time, so nothing
+  in it fires. **Starting** it (`tick` when the start is met, or
+  `start-template`) gives each beat its real time from the anchor and wakes
+  the agendas not gated on knowledge. A beat whose time would fall before the
+  anchor fires at once; nothing is backdated. From then on it runs on the
+  clock like any agenda, onscreen or offscreen, whether anybody is there.
+- **Touching** a running template needs nothing: a player in its place and
+  time sees it and acts in it, and what they do is canon. It stays the
+  world's business.
+- **Taking it up**: `add-adventure --from-template T` makes it this
+  storyline's adventure, `chosen`, with the template's plan; a waiting one
+  starts now and a running one is joined where it stands. A second storyline
+  taking it up shares it. Prepare and activate it as any adventure; preparing
+  lists the template's beats that have already played.
+- **Spent**: when all its agendas are achieved, thwarted or abandoned, `tick`
+  marks it spent, and an adventure still active on it says so in
+  `get-context`: conclude it with the outcome. The package file can seed
+  another campaign.
+- `tick` reports `unreachable_templates` whose start can no longer be met (the
+  person is dead, the fact retired). Rewrite the start or let it go; do not
+  leave it waiting forever. Choosing a start is a content decision: propose
+  it, do not set it unasked.
+
+```bash
+gm list-templates [--status waiting] [--near PC]
+gm get-template --id T
+gm start-template --id T [--at d5/day]
+gm add-adventure --pc PC --from-template T
+```
+
 ## Fixed history: clocks that trail other clocks
 
 A storyline behind another one is playing dates that are already partly

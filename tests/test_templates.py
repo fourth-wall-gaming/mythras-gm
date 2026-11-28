@@ -243,3 +243,32 @@ def test_no_templates_is_quiet(db):
     c = call("create-campaign", name="No templates")["id"]
     t = call("tick", campaign=c, to="d1/day")
     assert t["started_templates"] == [] and t["unreachable_templates"] == []
+
+
+# ---------------------------------------------------------------------------
+# Reading templates, and finding the ones near a player
+# ---------------------------------------------------------------------------
+
+def test_list_and_get_templates(db, tmp_path):
+    c, ids = imported(tmp_path, {"needs": [{"contact": "LOC"}]})
+    rows = call("list-templates", campaign=c, status="waiting")["templates"]
+    assert [r["id"] for r in rows] == [ids["tpl"]] and rows[0]["start"] == {"needs": [{"contact": ids["loc"]}]}
+    assert call("list-templates", campaign=c, status="running")["templates"] == []
+    assert call("list-templates", campaign=c, near=ids["pc"])["templates"] == []
+    call("move-character", id=ids["pc"], location=ids["loc"])
+    assert [r["id"] for r in call("list-templates", campaign=c, near=ids["pc"])["templates"]] == [ids["tpl"]]
+    t = call("get-template", campaign=c, id=ids["tpl"])
+    assert t["status"] == "waiting" and t["agendas"][0]["id"] == ids["agenda"]
+    assert {b["id"] for b in t["beats"]} == {ids["b1"], ids["b2"]}
+    assert t["cast"][0]["name"] == "Hesk Marrow" and "SCENARIO.md" in t["preparation"]
+    call("get-template", campaign=c, id="myth-template-nothing", ok=False)
+
+
+def test_forecast_and_context_carry_nearby_templates(db, tmp_path):
+    c, ids = imported(tmp_path, {"needs": [{"contact": "LOC"}]})
+    assert call("forecast", campaign=c)["templates"] == []
+    call("move-character", id=ids["pc"], location=ids["loc"])
+    near = call("forecast", campaign=c)["templates"]
+    assert [t["id"] for t in near] == [ids["tpl"]] and near[0]["status"] == "waiting"
+    ctx = call("get-context", campaign=c, compact=True)
+    assert [t["id"] for t in ctx["templates"]] == [ids["tpl"]]
