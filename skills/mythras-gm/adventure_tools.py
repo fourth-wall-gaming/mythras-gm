@@ -137,6 +137,12 @@ def install(ns):
             payload['adventure'] = {'id': active['id'], 'title': active['title'],
                                     'since': key(active['started_minute'] // 360),
                                     'pitch': active.get('pitch')}
+            if active.get('template'):
+                t = ns['_template_record'](driver, active['template'])
+                if t and t['status'] == 'spent':
+                    payload['adventure']['template_spent'] = True
+                    payload['adventure']['guidance'] = (
+                        'Resolved in the world: conclude with --outcome saying what it settled.')
         else:
             last = next((a for a in reversed(advs) if a['status'] in ENDED), None)
             waiting = [a['title'] for a in advs if a['status'] in ('proposed', 'chosen', 'prepared')]
@@ -180,6 +186,10 @@ def install(ns):
     def add_adventure(args):
         s = selected('add-adventure')
         status = args.status
+        if args.from_template:
+            return take_up(args, s)
+        if not args.title:
+            ns['fail']('add-adventure needs --title, or --from-template to take up a prepared adventure')
         if status not in ('proposed', 'active') + ENDED:
             ns['fail']('add-adventure records a new pitch (proposed), adopts the adventure '
                        'already in play (active), or backfills a finished one (concluded/abandoned)')
@@ -223,6 +233,45 @@ def install(ns):
             save(driver, s, state)
         ns['out']({'success': True, 'id': a['id'], 'title': a['title'], 'status': status})
 
+    def take_up(args, s):
+        """A storyline takes up a template: it becomes this protagonist's adventure.
+
+        The template's clock does not restart. A waiting one starts now; a
+        running one is joined where it stands, so a second storyline shares it.
+        """
+        if args.status != 'proposed':
+            ns['fail']('--from-template records the adventure as chosen; leave --status off')
+        with ns['get_driver']() as driver:
+            t = ns['_template_record'](driver, args.from_template)
+            if not t:
+                ns['fail'](f"No adventure template '{args.from_template}'")
+            if t['status'] == 'spent':
+                ns['fail'](f"'{t['title']}' is spent: it has already resolved in this world")
+            st = store()
+            state = st.state(s)
+            advs = state.setdefault('adventures', [])
+            title = args.title or t['title']
+            if any(a['title'] == title for a in advs):
+                ns['fail']('An adventure with that title already exists in this storyline')
+            started = None
+            if t['status'] == 'waiting':
+                started = ns['_start_template'](driver, s['campaign'], t['id'], s['myth-time-index'])
+            plan = list(dict.fromkeys(t['plan'] + [x.strip() for x in (args.plan or '').split(',') if x.strip()]))
+            a = {'id': ns['generate_id']('myth-adventure'), 'title': title,
+                 'pitch': args.pitch or t['summary'], 'status': 'chosen',
+                 'proposed': ns['get_timestamp'](), 'plan': plan, 'template': t['id'],
+                 'arc': arc_from(args.arc_file) if args.arc_file else [],
+                 'history': [{'status': 'chosen', 'real': ns['get_timestamp'](),
+                              'at': key(s['myth-time-index']), 'template': t['id']}]}
+            advs.append(a)
+            advs.sort(key=lambda x: (x.get('started_minute') is None, x.get('started_minute') or 0))
+            save(driver, s, state)
+        result = {'success': True, 'id': a['id'], 'title': title, 'status': 'chosen',
+                  'template': t['id'], 'joined': t['status'] if not started else 'started now'}
+        if started:
+            result['started'] = started
+        ns['out'](result)
+
     def update_adventure(args):
         s = selected('update-adventure')
         with ns['get_driver']() as driver:
@@ -255,6 +304,14 @@ def install(ns):
                     if hi is not None and hi * 360 + 359 > now:
                         result['fixed_history'] = fixed_summary(
                             fixed(driver, s, max(now, (lo or 0) * 360 - 1), hi * 360 + 359))
+                    if a.get('template'):
+                        # What the template has already done in the world is canon.
+                        t = ns['_template_record'](driver, a['template']) or {'beats': []}
+                        fired = [ns['_beat_record'](driver, b) for b in t['beats']]
+                        result['template_history'] = sorted(
+                            ({'id': b['id'], 'title': b['title'], 'when': b['when'], 'status': b['status']}
+                             for b in fired if b and b['status'] in ('played', 'narrated')),
+                            key=lambda b: b['when'] or '')
                     result['readiness'] = ('Run the readiness check (SCENARIO.md section 9) and '
                                            'read the saved records back before activating.')
                 if to == 'active':
@@ -287,7 +344,7 @@ def install(ns):
         state = store().state(s)
         rows = []
         for a in state.get('adventures', []):
-            row = {k: a.get(k) for k in ('id', 'title', 'status', 'pitch', 'outcome', 'plan')}
+            row = {k: a.get(k) for k in ('id', 'title', 'status', 'pitch', 'outcome', 'plan', 'template')}
             row['from'] = key(a['started_minute'] // 360) if a.get('started_minute') is not None else None
             row['to'] = key(a['ended_minute'] // 360) if a.get('ended_minute') is not None else None
             row['acts'] = (a.get('arc') if args.full else
@@ -328,7 +385,8 @@ def add_parsers(sub):
     p = campaign(sub.add_parser('set-saga', help="Set this storyline's saga line; the old one is kept"))
     p.add_argument('--line', required=True, help="One sentence: what this protagonist's story is about")
     p = campaign(sub.add_parser('add-adventure', help='Record a pitch, adopt the adventure in play, or backfill a finished one'))
-    p.add_argument('--title', required=True)
+    p.add_argument('--title', help='Required unless --from-template (which defaults it to the template name)')
+    p.add_argument('--from-template', help='Take up a prepared adventure template (starts it if waiting)')
     p.add_argument('--pitch', help='The public premise, as pitched to the player')
     p.add_argument('--status', default='proposed', choices=('proposed', 'active') + ENDED)
     p.add_argument('--arc-file', help='Act outline (# ACT headings), as for update-storyline')

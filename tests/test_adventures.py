@@ -125,3 +125,65 @@ def test_saga_and_adventures_survive_export(world, tmp_path):
     listed = call('list-adventures', campaign=imported, storyline=story['id'])
     assert listed['saga'] == 'A mage earns a name.'
     assert [(a['title'], a['outcome']) for a in listed['adventures']] == [('Glass Hounds', 'Home.')]
+
+
+# -- taking up an adventure template ------------------------------------------
+from test_templates import write_package, beat  # noqa: E402
+
+
+@pytest.fixture
+def templated(throwaway_database, tmp_path):
+    """A campaign holding one waiting template, and two storylines in it."""
+    if throwaway_database is None:
+        pytest.skip('TypeDB required')
+    ids = write_package(tmp_path / 'pkg', {'needs': [{'contact': 'CHAR'}]})
+    c = call('import-campaign', path=str(tmp_path / 'pkg'))['id']
+    stats = '{"STR": 11, "CON": 12, "SIZ": 11, "DEX": 12, "INT": 14, "POW": 15, "CHA": 12}'
+    ids['pc2'] = call('create-character', campaign=c, name='Second player', type='pc',
+                      species='humanoid', stats=stats)['id']
+    call('create-storyline', campaign=c, name='One', pcs=ids['pc'], at='d1/day', scene='x', session=1)
+    call('create-storyline', campaign=c, name='Two', pcs=ids['pc2'], at='d1/day', scene='y', session=1)
+    return c, ids
+
+
+def test_take_up_template(templated):
+    c, ids = templated
+    a = call('add-adventure', campaign=c, pc=ids['pc'], from_template=ids['tpl'])
+    assert a['status'] == 'chosen' and a['title'] == 'The Drowned Trade'
+    assert beat(c, ids['b1'])['when'] == 'd2/night'          # it was waiting, so it started now
+    b = call('add-adventure', campaign=c, pc=ids['pc2'], from_template=ids['tpl'])
+    assert b['status'] == 'chosen'                          # a second storyline shares it
+    rows = call('list-adventures', campaign=c, pc=ids['pc'])['adventures']
+    assert rows[0]['plan'] == [ids['lore']] and rows[0]['template'] == ids['tpl']
+    call('add-adventure', campaign=c, pc=ids['pc'], ok=False)   # neither a title nor a template
+
+
+def test_take_up_spent_refuses(templated):
+    c, ids = templated
+    call('start-template', campaign=c, id=ids['tpl'], at='d1/day')
+    call('set-agenda-status', id=ids['agenda'], status='abandoned')
+    call('tick', campaign=c, pc=ids['pc'], to='d1/dusk')
+    call('add-adventure', campaign=c, pc=ids['pc'], from_template=ids['tpl'], ok=False)
+
+
+def test_prepared_lists_template_history(templated, arc):
+    c, ids = templated
+    call('start-template', campaign=c, id=ids['tpl'], at='d0/day')
+    call('fire-beat', id=ids['b1'], outcome='narrated')
+    a = call('add-adventure', campaign=c, pc=ids['pc'], from_template=ids['tpl'])['id']
+    prep = call('update-adventure', campaign=c, pc=ids['pc'], id=a, status='prepared', arc_file=arc)
+    assert [h['id'] for h in prep['template_history']] == [ids['b1']]
+    assert prep['template_history'][0]['when'] == 'd1/night'
+
+
+def test_spent_template_flags_active_adventure(templated, arc):
+    c, ids = templated
+    a = call('add-adventure', campaign=c, pc=ids['pc'], from_template=ids['tpl'])['id']
+    call('update-adventure', campaign=c, pc=ids['pc'], id=a, status='prepared', arc_file=arc)
+    call('set-saga', campaign=c, pc=ids['pc'], line='A stranger learns what the water costs.')
+    call('update-adventure', campaign=c, pc=ids['pc'], id=a, status='active')
+    assert 'template_spent' not in call('get-context', campaign=c, pc=ids['pc'], compact=True)['adventure']
+    call('set-agenda-status', id=ids['agenda'], status='thwarted')
+    call('tick', campaign=c, pc=ids['pc'], to='d1/dusk')
+    adv = call('get-context', campaign=c, pc=ids['pc'], compact=True)['adventure']
+    assert adv['template_spent'] is True and 'conclude' in adv['guidance']
