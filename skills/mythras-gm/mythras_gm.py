@@ -79,6 +79,7 @@ import mythras_engine as eng
 import mythras_effects as fx
 import world_tools as wt
 import adventure_tools as at
+import template_tools as tt
 import storyline_tools as st
 from score_tools import deep_merge, validate_score
 
@@ -2658,7 +2659,7 @@ AGENDA_ATTRS = ["description", "content", "myth-agenda-status",
                 "myth-agenda-priority"]
 BEAT_ATTRS = ["description", "content", "myth-beat-status", "myth-beat-when",
               "myth-beat-trigger", "myth-beat-onscreen-if", "myth-time-index",
-              "myth-beat-branches-json", "myth-beat-result"]
+              "myth-beat-branches-json", "myth-beat-result", "myth-beat-offset"]
 
 # Anything that can hold or be targeted by an agenda, or be cast in a beat.
 AGENDA_HOLDER_TYPES = ["myth-character", "myth-faction"]
@@ -2745,6 +2746,7 @@ def _beat_record(driver, bid):
         "onscreen_if": b.get("myth-beat-onscreen-if"),
         "branches": b.get("myth-beat-branches-json"),
         "result": b.get("myth-beat-result"),
+        "offset": b.get("myth-beat-offset"),
         "narrative": b.get("content"),
         "agenda": ag["id"] if ag else None,
         "agenda_title": ag["name"] if ag else None,
@@ -3527,6 +3529,7 @@ def cmd_forecast(args):
         agendas = _campaign_agendas(driver, args.campaign)
         beats = _campaign_beats(driver, args.campaign)
         pc_ids, pc_places = _pc_presence(driver, args.campaign)
+        templates = _templates_near(driver, args.campaign)
 
     live = {a["id"]: a for a in agendas if a["status"] in ("active", "pending")}
     pending = [b for b in beats
@@ -3568,7 +3571,8 @@ def cmd_forecast(args):
          "arc": arc,
          "thread": thread,
          "silent_agendas": silent,
-         "silent_count": len(silent)})
+         "silent_count": len(silent),
+         "templates": templates})
 
 
 def cmd_tick(args):
@@ -3605,7 +3609,8 @@ def cmd_tick(args):
         settle = _cascade(driver, args.campaign)
         activated = settle["activated_agendas"]
         if (settle["activated_agendas"] or settle["cancelled_beats"]
-                or settle["retired_facts"]):
+                or settle["retired_facts"] or settle["started_templates"]
+                or settle["spent_templates"]):
             agendas = _campaign_agendas(driver, args.campaign)
 
         clocks = {a["id"]: a["clock"]["filled"] for a in agendas}
@@ -3637,6 +3642,9 @@ def cmd_tick(args):
          "from": eng.format_time_key(was) if was is not None else None,
          "now": args.to, "time_index": now,
          "activated_agendas": activated,
+         "started_templates": settle["started_templates"],
+         "spent_templates": settle["spent_templates"],
+         "unreachable_templates": settle["unreachable_templates"],
          "cancelled_beats": settle["cancelled_beats"],
          "retired_facts": settle["retired_facts"],
          "pc_locations": pc_places,
@@ -3911,10 +3919,22 @@ def _cascade(driver, campaign_id, established=()):
                           "myth-agenda-clock-filled", ch["clock_to"], quote=False)
             report["agenda_changes"].append(ch)
 
-    # knowledge-gated activations (idempotent)
+    # adventure templates: start what is due, spend what has finished
+    camp = _get_entity(driver, "myth-campaign", campaign_id, ["myth-time-index"])
+    report.update(_template_settle(driver, campaign_id, (camp or {}).get("myth-time-index")))
+    if report["started_templates"] or report["spent_templates"]:
+        flat = [{"id": a["id"], "title": a["title"], "status": a["status"],
+                 "clock": dict(a["clock"]), "priority": a["priority"],
+                 "holder": (a.get("holder") or {}).get("id")}
+                for a in _campaign_agendas(driver, campaign_id)]
+
+    # knowledge-gated activations (idempotent). An agenda belonging to a
+    # template that has not started sleeps until the template does.
+    asleep = {aid for t in _campaign_templates(driver, campaign_id)
+              if t["status"] == "waiting" for aid in t["agendas"]}
     edges = _flatten_edges(_knowledge_edges(driver, campaign_id))
     reqs = _agenda_requirements(driver, campaign_id)
-    for a in eng.agendas_to_activate(flat, reqs, edges):
+    for a in eng.agendas_to_activate([f for f in flat if f["id"] not in asleep], reqs, edges):
         _set_attr(driver, "myth-agenda", a["id"], "myth-agenda-status", "active")
         for f in flat:
             if f["id"] == a["id"]:
@@ -5621,6 +5641,10 @@ def cmd_get_context(args):
                  "staging": eng.beat_staging(b, pc_places, pc_ids)}
                 for b in eng.due_beats(pending, now, clocks)]
 
+        # Prepared adventures within the players' reach: what to pitch first,
+        # and what may start the moment they step into it.
+        result["templates"] = _templates_near(driver, args.campaign)
+
         # The lore index is a big static block. In compact mode skip it
         # entirely (use list-lore on demand); only emit it for full context.
         if not compact:
@@ -6672,6 +6696,7 @@ def build_parser():
             if "--campaign" in action.option_strings:
                 action.required = False
     at.add_parsers(sub)
+    tt.add_parsers(sub)
     st.add_parsers(sub)
     _install_aliases(sub)
     return p
@@ -6705,6 +6730,7 @@ def main():
 
 
 at.install(globals())
+tt.install(globals())
 st.install(globals())
 
 if __name__ == "__main__":

@@ -409,6 +409,114 @@ def format_time_key(index: int) -> str:
     return f"d{day - _DAY_ZERO}/{WATCHES[watch]}"
 
 
+# ---------------------------------------------------------------------------
+# Adventure templates: relative time and starts
+#
+# A template is written in time relative to its start ('+2/night'), so it can
+# be pinned to any date or left to a trigger. Starting it fixes those times.
+# Start conditions reuse the words of the compound-trigger design (2026-09-13):
+# `fact`, `knows` and `contact`, ANDed, with `any:` only over `contact`.
+# ---------------------------------------------------------------------------
+
+_OFFSET = re.compile(r"^\s*\+(\d+)\s*(?:/\s*([a-z]+)\s*)?$", re.I)
+START_KINDS = ("fact", "knows", "contact")
+
+
+def parse_offset(offset: str) -> tuple[int, str | None]:
+    """'+2/night' -> (2, 'night'); '+1' -> (1, None). Raises ValueError."""
+    m = _OFFSET.match(offset or "")
+    if not m:
+        raise ValueError(f"Bad offset: {offset!r} (expected '+<days>/<watch>', e.g. '+2/night')")
+    watch = m.group(2).lower() if m.group(2) else None
+    if watch is not None and watch not in WATCHES:
+        raise ValueError(f"Bad watch: {watch!r} (expected one of {WATCHES})")
+    return int(m.group(1)), watch
+
+
+def resolve_offset(offset: str, anchor_index: int) -> int:
+    """The time index an offset falls on, never earlier than the anchor.
+
+    A '+0/dawn' beat in a template started at dusk would otherwise land in the
+    past; it fires at once instead of being backdated.
+    """
+    days, watch = parse_offset(offset)
+    day, anchor_watch = divmod(int(anchor_index), len(WATCHES))
+    w = WATCHES.index(watch) if watch else anchor_watch
+    return max((day + days) * len(WATCHES) + w, int(anchor_index))
+
+
+def _start_conditions(needs):
+    """(conditions, any_form) from a `needs` value, without validating."""
+    if isinstance(needs, dict) and set(needs) == {"any"}:
+        return needs["any"], True
+    return needs, False
+
+
+def start_errors(start: dict) -> list[str]:
+    """What is wrong with a template's start; an empty list means valid."""
+    if not isinstance(start, dict):
+        return ["start must be a mapping with `at` or `needs`"]
+    at, needs = start.get("at"), start.get("needs")
+    if (at is None) == (needs is None):
+        return ["start needs exactly one of `at` (a time key) or `needs` (conditions)"]
+    if at is not None:
+        try:
+            parse_time_key(at)
+        except ValueError as e:
+            return [str(e)]
+        return []
+    conds, any_form = _start_conditions(needs)
+    if not isinstance(conds, list) or not conds:
+        return ["`needs` must be a non-empty list of conditions, or {any: [contact, ...]}"]
+    errors = []
+    for c in conds:
+        if not isinstance(c, dict) or len(c) != 1 or next(iter(c)) not in START_KINDS:
+            errors.append(f"bad condition {c!r}: use one of {', '.join(START_KINDS)}")
+            continue
+        kind, value = next(iter(c.items()))
+        if any_form and kind != "contact":
+            errors.append(f"`any:` is only for `contact` conditions, not {kind!r}")
+        if kind == "knows":
+            if not (isinstance(value, dict) and value.get("who") and value.get("fact")):
+                errors.append(f"`knows` needs {{who, fact}}, got {value!r}")
+        elif not (isinstance(value, str) and value):
+            errors.append(f"`{kind}` needs an id, got {value!r}")
+    return errors
+
+
+def start_targets(start: dict) -> list[str]:
+    """Every id a start names, for resolution at import and reachability."""
+    if not start or start.get("needs") is None:
+        return []
+    conds, _ = _start_conditions(start["needs"])
+    ids = []
+    for c in conds or []:
+        for kind, value in c.items():
+            ids += [value["who"], value["fact"]] if kind == "knows" else [value]
+    return ids
+
+
+def template_should_start(start: dict, now_index: int, world: dict) -> bool:
+    """Has this template's start been met?
+
+    `world` holds established fact ids (`facts`), (knower, fact) pairs
+    (`knows`), and the places and people the PCs are in contact with.
+    """
+    if start.get("at") is not None:
+        return now_index >= parse_time_key(start["at"])
+    conds, any_form = _start_conditions(start.get("needs"))
+
+    def met(c):
+        kind, value = next(iter(c.items()))
+        if kind == "fact":
+            return value in world.get("facts", ())
+        if kind == "knows":
+            return (value["who"], value["fact"]) in world.get("knows", ())
+        return value in world.get("places", ()) or value in world.get("people", ())
+
+    return any(map(met, conds)) if any_form else all(map(met, conds))
+
+
 def advance_clock(filled: int, size: int, by: int = 1) -> tuple[int, bool]:
     """Fill clock segments, saturating at size.
 

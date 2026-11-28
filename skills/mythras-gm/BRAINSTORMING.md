@@ -17,6 +17,13 @@ obligations; a newly arrived freelance mage hunter has an outside commission and
 no local knowledge. Start from the actual protagonist, not an assumed occupation,
 home city or criminal past.
 
+Then look for what is already prepared. `list-templates --near PC` lists the
+adventure templates within this protagonist's reach, waiting and running.
+Pitch a fitting one first, as written or adapted; it already has a villain,
+a cast and a clock, and a running one is happening whether or not they come.
+Generate new seeds only for what no template covers (STORYLINES.md,
+"Adventure templates").
+
 ## 2. Generate twelve seeds before selecting five
 
 Cross several genres with places, independent conflicts and physical objectives.

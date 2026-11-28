@@ -710,4 +710,8 @@ manage local cursors; `assign-storyline-record` backfills existing records.
 The campaign high-water date never moves an inactive PC.
 `set-saga`, `add-adventure`, `update-adventure`, `list-adventures` and
 `fixed-history` hold each storyline's saga line and adventure lifecycle
-(STORYLINES.md, "Sagas and adventures").
+(STORYLINES.md, "Sagas and adventures"). `list-templates [--status S] [--near PC]`,
+`get-template`, `start-template [--at KEY]` and `add-adventure --from-template T`
+handle prepared adventures that belong to no storyline; `tick` starts them,
+spends them and reports `started_templates`, `spent_templates` and
+`unreachable_templates` (STORYLINES.md, "Adventure templates").
