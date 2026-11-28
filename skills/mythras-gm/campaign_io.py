@@ -123,6 +123,42 @@ def _relation_pairs(driver, campaign_id, rel, role_a, role_b, type_a, type_b):
     return [(r["a"], r["b"]) for r in rows]
 
 
+def _gather_adventures(driver, campaign_id):
+    """Every adventure template in the campaign, with its parts by kind.
+
+    Empty on a database older than templates, which cannot even be asked.
+    """
+    if not gm.declared(driver, "myth-adventure-template-status"):
+        return []
+    out = []
+    for tid in _member_ids(driver, campaign_id, "myth-adventure-template"):
+        t = gm._get_entity(driver, "myth-adventure-template", tid,
+                           ["description", "content", "myth-adventure-template-status",
+                            "myth-adventure-template-start-json", "myth-time-index",
+                            "created-at"])
+        parts = {}
+        for etype in ("myth-agenda", "myth-beat", "myth-character", "myth-location", "myth-lore"):
+            rows = gm._fetch(driver, f'''
+                match
+                  $t isa myth-adventure-template, has id "{gm.escape_string(tid)}";
+                  (template: $t, part: $p) isa myth-adventure-template-part;
+                  $p isa {etype}, has id $pi;
+                fetch {{ "pi": $pi }};''')
+            parts[etype] = sorted(r["pi"] for r in rows)
+        idx = t.get("myth-time-index")
+        out.append({
+            "id": tid, "title": t["name"], "summary": t.get("description"),
+            "status": t.get("myth-adventure-template-status") or "waiting",
+            "start": json.loads(t.get("myth-adventure-template-start-json") or "{}"),
+            "started_at": eng.format_time_key(idx) if idx is not None else None,
+            "agendas": parts["myth-agenda"] or None, "cast": parts["myth-character"] or None,
+            "places": parts["myth-location"] or None, "plan": parts["myth-lore"] or None,
+            "created_at": _ts(t.get("created-at") or gm.get_timestamp()),
+            "content": t.get("content"),
+            "_parts": parts["myth-agenda"] + parts["myth-beat"]})
+    return out
+
+
 def export_campaign(campaign_id, outdir):
     with gm.get_driver() as driver:
         camp = gm._get_entity(driver, "myth-campaign", campaign_id,
@@ -251,7 +287,7 @@ def export_campaign(campaign_id, outdir):
                                ["description", "content", "myth-beat-status",
                                 "myth-beat-when", "myth-beat-trigger",
                                 "myth-beat-onscreen-if", "myth-time-index",
-                                "created-at"])
+                                "myth-beat-offset", "created-at"])
             of = gm._fetch(driver, f'''
                 match
                   $b isa myth-beat, has id "{gm.escape_string(bid)}";
@@ -274,6 +310,10 @@ def export_campaign(campaign_id, outdir):
             b["place"] = at[0]["pi"] if at else None
             b["cast"] = sorted(r["mi"] for r in cast)
             beats.append(b)
+
+        # --- adventure templates, and which agendas and beats belong to one
+        adventures = _gather_adventures(driver, campaign_id)
+        template_of = {pid: t["id"] for t in adventures for pid in t["_parts"]}
 
         # --- facts, knowledge edges, and agenda requirements
         facts = []
@@ -407,6 +447,7 @@ def export_campaign(campaign_id, outdir):
                 "priority": a.get("myth-agenda-priority") or 3,
                 "holder": a.get("holder"),
                 "targets": a.get("targets") or None,
+                "template": template_of.get(a["id"]),
                 "created_at": _ts(a.get("created-at") or gm.get_timestamp())}
         _write(os.path.join(outdir, "agendas", slug + ".md"),
                _emit_frontmatter(meta) + "\n\n" + (a.get("content") or ""))
@@ -420,7 +461,11 @@ def export_campaign(campaign_id, outdir):
         meta = {"id": b["id"], "title": b["name"],
                 "summary": b.get("description"),
                 "status": b.get("myth-beat-status") or "pending",
-                "when": b.get("myth-beat-when"),
+                # Before its template starts a beat has only an offset, and
+                # the offset is what `when` holds; after, both are kept.
+                "when": b.get("myth-beat-when") or b.get("myth-beat-offset"),
+                "offset": b.get("myth-beat-offset") if b.get("myth-beat-when") else None,
+                "template": template_of.get(b["id"]),
                 "time_index": b.get("myth-time-index"),
                 "trigger": b.get("myth-beat-trigger") or "time",
                 "onscreen_if": b.get("myth-beat-onscreen-if"),
@@ -430,6 +475,14 @@ def export_campaign(campaign_id, outdir):
         _write(os.path.join(outdir, "beats", slug + ".md"),
                _emit_frontmatter(meta) + "\n\n" + (b.get("content") or ""))
     counts["beats"] = len(beats)
+
+    used = set()
+    for t in adventures:
+        meta = {k: t[k] for k in ("id", "title", "summary", "status", "start", "started_at",
+                                  "agendas", "cast", "places", "plan", "created_at")}
+        _write(os.path.join(outdir, "adventures", _slugify(t["title"], used) + ".md"),
+               _emit_frontmatter(meta) + "\n\n" + (t.get("content") or ""))
+    counts["adventures"] = len(adventures)
 
     used = set()
     for f in facts:
@@ -599,6 +652,7 @@ campaign format (v{FORMAT_VERSION}).
 | Journal events | {counts['events']} |
 | Agendas | {counts['agendas']} |
 | Beats | {counts['beats']} |
+| Adventure templates | {counts['adventures']} |
 | Facts | {counts['facts']} |
 | Knowledge edges | {counts['knowledge']} |
 
@@ -615,6 +669,7 @@ campaign format (v{FORMAT_VERSION}).
 | `journal/` | The campaign event log (JSON) |
 | `agendas/` | What each NPC and faction wants, on a progress clock |
 | `beats/` | What happens next if nobody interferes, scheduled in world time |
+| `adventures/` | Prepared adventures that belong to no player: a start, and the agendas and beats tagged to it |
 | `facts/` | Situational truth: one proposition per file, with when it became true |
 | `knowledge.json` | Who knows which fact, how, and since when |{novels_row}
 {setting_note}
@@ -754,6 +809,7 @@ def _read_tree(path):
         "lore": md_records("lore"),
         "agendas": md_records("agendas"),
         "beats": md_records("beats"),
+        "adventures": md_records("adventures"),
         "facts": md_records("facts"),
         "knowledge": (json.load(open(os.path.join(path, "knowledge.json")))
                       if os.path.exists(os.path.join(path, "knowledge.json"))
@@ -777,6 +833,65 @@ def _opt(attr, value, quote=True):
     return f", has {attr} {value}"
 
 
+TEMPLATE_STATUSES = ("waiting", "running", "spent")
+# What each template list in the frontmatter links to, and as which types.
+TEMPLATE_PARTS = {"agendas": ["myth-agenda"], "cast": ["myth-character"],
+                  "places": ["myth-location"], "plan": ["myth-lore"]}
+
+
+def _check_adventures(tree, idmap):
+    """Refuse a template whose start or parts name nothing, before any write.
+
+    A start that resolves to nothing imports clean and then never fires: the
+    template waits forever and nobody notices.
+    """
+    ids = set(idmap)
+    for t in tree["adventures"]:
+        name = t.get("title") or t.get("id")
+        if (t.get("status") or "waiting") not in TEMPLATE_STATUSES:
+            gm.fail(f"adventure {name!r}: status must be one of {', '.join(TEMPLATE_STATUSES)}")
+        errors = eng.start_errors(t.get("start"))
+        if errors:
+            gm.fail(f"adventure {name!r}: " + "; ".join(errors))
+        missing = [i for i in eng.start_targets(t["start"]) if i not in ids]
+        missing += [i for key in TEMPLATE_PARTS for i in t.get(key) or [] if i not in ids]
+        if missing:
+            gm.fail(f"adventure {name!r} names ids this package does not contain: "
+                    + ", ".join(missing))
+    known = {t["id"] for t in tree["adventures"]}
+    for r in tree["agendas"] + tree["beats"]:
+        if r.get("template") and r["template"] not in known:
+            gm.fail(f"{r.get('title')!r} is tagged to template {r['template']!r}, "
+                    f"which is not in adventures/")
+
+
+def _import_adventures(driver, tree, rid, link):
+    for t in tree["adventures"]:
+        tid = rid(t["id"])
+        start = json.loads(json.dumps(t["start"]))
+        for c in eng._start_conditions(start.get("needs"))[0] or []:
+            for kind, value in c.items():
+                c[kind] = ({"who": rid(value["who"]), "fact": rid(value["fact"])}
+                           if kind == "knows" else rid(value))
+        started = (eng.parse_time_key(t["started_at"]) if t.get("started_at") else None)
+        gm._write(driver, f'insert $e isa myth-adventure-template, has id "{tid}", '
+                  f'has name "{gm.escape_string(t["title"])}", '
+                  f'has myth-adventure-template-status "{t.get("status") or "waiting"}", '
+                  f'has myth-adventure-template-start-json "{gm.escape_string(json.dumps(start))}", '
+                  f'has created-at {_ts(t.get("created_at"))}'
+                  + _opt("myth-time-index", started, quote=False)
+                  + _opt("description", t.get("summary"))
+                  + _opt("content", t.get("content")) + ";")
+        link(tid, "myth-adventure-template")
+        parts = {(pid, tuple(types)) for key, types in TEMPLATE_PARTS.items()
+                 for pid in t.get(key) or []}
+        parts |= {(r["id"], ("myth-agenda",)) for r in tree["agendas"] if r.get("template") == t["id"]}
+        parts |= {(r["id"], ("myth-beat",)) for r in tree["beats"] if r.get("template") == t["id"]}
+        for pid, types in sorted(parts):
+            gm._link_relation(driver, "myth-adventure-template-part", "template",
+                              "myth-adventure-template", tid, "part", list(types), rid(pid))
+
+
 def import_campaign(path, new_name=None, new_ids=False):
     tree = _read_tree(path)
     man = tree["manifest"]
@@ -788,7 +903,7 @@ def import_campaign(path, new_name=None, new_ids=False):
     all_ids = ([man["id"]]
                + [r["id"] for key in ("lore", "locations", "factions",
                                       "characters", "templates", "encounters",
-                                      "agendas", "beats", "facts")
+                                      "agendas", "beats", "facts", "adventures")
                   for r in tree[key]]
                + [e["id"] for e in tree["events"]]
                + [r["id"] for r in temporal.get("storylines", [])])
@@ -800,6 +915,8 @@ def import_campaign(path, new_name=None, new_ids=False):
     def rid(old):
         """Remap an id; ids referencing entities outside the export pass through."""
         return idmap.get(old, old) if old else old
+
+    _check_adventures(tree, idmap)
 
     with gm.get_driver() as driver:
         cid = rid(man["id"])
@@ -929,8 +1046,12 @@ def import_campaign(path, new_name=None, new_ids=False):
 
         # --- living world: agendas then beats (relations deferred until
         #     holders, places and cast all exist)
+        waiting = {t["id"] for t in tree["adventures"]
+                   if (t.get("status") or "waiting") == "waiting"}
         for a in tree["agendas"]:
             aid = rid(a["id"])
+            if a.get("template") in waiting:
+                a["status"] = "dormant"      # a waiting template's people are not yet acting
             gm._write(driver, f'insert $e isa myth-agenda, has id "{aid}", '
                       f'has name "{gm.escape_string(a["title"])}", '
                       f'has myth-agenda-status "{gm.escape_string(a.get("status") or "active")}", '
@@ -952,6 +1073,14 @@ def import_campaign(path, new_name=None, new_ids=False):
             # index is never trusted over the string. Two beats survived a
             # calendar change carrying indices from the old one: they read
             # correctly everywhere and would have fired two days early.
+            if b.get("when", "").startswith("+"):
+                # A template's relative time: it gets a real one when it starts.
+                b["offset"], b["when"] = b["when"], None
+            if b.get("offset"):
+                try:
+                    eng.parse_offset(b["offset"])
+                except ValueError as e:
+                    gm.fail(f"beat {b.get('title')!r}: {e}")
             if b.get("when"):
                 try:
                     b["time_index"] = eng.parse_time_key(b["when"])
@@ -970,6 +1099,7 @@ def import_campaign(path, new_name=None, new_ids=False):
                  f'has myth-beat-trigger "{gm.escape_string(b.get("trigger") or "time")}", '
                  f'has created-at {_ts(b.get("created_at"))}'
                  + _opt("myth-beat-when", b.get("when"))
+                 + _opt("myth-beat-offset", b.get("offset"))
                  + _opt("myth-time-index", b.get("time_index"), quote=False)
                  + _opt("myth-beat-onscreen-if", b.get("onscreen_if"))
                  + _opt("description", b.get("summary"))
@@ -999,6 +1129,8 @@ def import_campaign(path, new_name=None, new_ids=False):
                 gm._link_relation(driver, "myth-beat-cast", "beat", "myth-beat",
                                   rid(b["id"]), "member", gm.AGENDA_HOLDER_TYPES,
                                   rid(member_id))
+
+        _import_adventures(driver, tree, rid, link)
 
         # --- facts, then the knowledge edges over them (deferred: knowers,
         #     subjects and origins must all exist first)
@@ -1120,7 +1252,7 @@ def import_campaign(path, new_name=None, new_ids=False):
             "imported": {k: len(tree[k]) for k in
                          ("lore", "locations", "factions", "characters",
                           "templates", "encounters", "events",
-                          "agendas", "beats", "facts")},
+                          "agendas", "beats", "facts", "adventures")},
             "knowledge_edges": len((tree.get("knowledge") or {}).get("knows") or []),
             "consequences": len((tree.get("knowledge") or {}).get("consequences") or []),
             "new_ids": new_ids})

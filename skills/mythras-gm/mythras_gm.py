@@ -2658,7 +2658,7 @@ AGENDA_ATTRS = ["description", "content", "myth-agenda-status",
                 "myth-agenda-priority"]
 BEAT_ATTRS = ["description", "content", "myth-beat-status", "myth-beat-when",
               "myth-beat-trigger", "myth-beat-onscreen-if", "myth-time-index",
-              "myth-beat-branches-json", "myth-beat-result"]
+              "myth-beat-branches-json", "myth-beat-result", "myth-beat-offset"]
 
 # Anything that can hold or be targeted by an agenda, or be cast in a beat.
 AGENDA_HOLDER_TYPES = ["myth-character", "myth-faction"]
@@ -2745,6 +2745,7 @@ def _beat_record(driver, bid):
         "onscreen_if": b.get("myth-beat-onscreen-if"),
         "branches": b.get("myth-beat-branches-json"),
         "result": b.get("myth-beat-result"),
+        "offset": b.get("myth-beat-offset"),
         "narrative": b.get("content"),
         "agenda": ag["id"] if ag else None,
         "agenda_title": ag["name"] if ag else None,

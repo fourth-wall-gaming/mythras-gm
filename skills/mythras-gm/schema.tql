@@ -101,6 +101,9 @@ attribute myth-beat-trigger, value string;         # "time" | "clock>=N"
 attribute myth-beat-onscreen-if, value string;     # prose condition, e.g. "any PC at the Sylph's Embrace"
 attribute myth-beat-branches-json, value string;   # declared outcomes of a PIVOT beat: what each result does to the rest of the thread
 attribute myth-beat-result, value string;          # which declared branch actually happened
+attribute myth-beat-offset, value string;          # relative time in a template, e.g. "+2/night"; kept after start
+attribute myth-adventure-template-status, value string;      # waiting | running | spent
+attribute myth-adventure-template-start-json, value string;  # {"at": key} or {"needs": [...]}
 attribute myth-clock-minutes, value integer;       # absolute local minutes; watches remain canonical display keys
 attribute myth-storyline-id, value string;        # owner of an operation/event; absent means shared
 attribute myth-storyline-state-json, value string; # storyline-specific supplemental state
@@ -143,6 +146,10 @@ attribute myth-rule-system, value string;          # mythras | classic-fantasy (
 relation myth-campaign-membership,
     relates campaign,
     relates element;
+
+relation myth-adventure-template-part,   # template -> its agendas, beats, cast, places, plan
+    relates template,
+    relates part;
 
 relation myth-presence,
     relates located,
@@ -311,6 +318,7 @@ entity myth-character sub alh-domain-thing,
     owns myth-extras-json,
     owns myth-actor-notes,
     plays myth-campaign-membership:element,
+    plays myth-adventure-template-part:part,
     plays myth-presence:located,
     plays myth-participation:combatant,
     plays myth-event-involvement:participant,
@@ -345,6 +353,7 @@ entity myth-location sub alh-domain-thing,
     owns myth-location-type,
     owns myth-staging-notes,
     plays myth-campaign-membership:element,
+    plays myth-adventure-template-part:part,
     plays myth-presence:location,
     plays myth-event-involvement:participant,
     plays myth-lore-about:subject,
@@ -414,6 +423,7 @@ entity myth-agenda sub alh-note,
     owns myth-agenda-clock-filled,
     owns myth-agenda-priority,
     plays myth-campaign-membership:element,
+    plays myth-adventure-template-part:part,
     plays myth-agenda-holder:agenda,
     plays myth-agenda-target:agenda,
     plays myth-beat-of:agenda,
@@ -425,6 +435,7 @@ entity myth-agenda sub alh-note,
     plays myth-knows:subject;
 
 entity myth-beat sub alh-note,
+    owns myth-beat-offset,
     owns myth-storyline-id,
     owns myth-beat-status,
     owns myth-beat-when,
@@ -434,6 +445,7 @@ entity myth-beat sub alh-note,
     owns myth-beat-result,
     owns myth-time-index,
     plays myth-campaign-membership:element,
+    plays myth-adventure-template-part:part,
     plays myth-beat-of:beat,
     plays myth-beat-at:beat,
     plays myth-beat-cast:beat,
@@ -443,6 +455,16 @@ entity myth-beat sub alh-note,
     plays myth-lore-about:subject,
     plays myth-fact-about:subject,
     plays myth-knows:subject;
+
+# ADVENTURE TEMPLATES - A prepared adventure that belongs to no storyline.
+# Its agendas and beats are ordinary ones, linked as parts, held dormant and
+# timed relative to its start; starting it fixes their times. See STORYLINES.md.
+entity myth-adventure-template sub alh-note,
+    owns myth-adventure-template-status,
+    owns myth-adventure-template-start-json,
+    owns myth-time-index,
+    plays myth-campaign-membership:element,
+    plays myth-adventure-template-part:template;
 
 # LORE - Generic worldbuilding detail for any campaign.
 # Each entry is a rich-text note (content inherited from alh-note) with a
@@ -457,6 +479,7 @@ entity myth-lore sub alh-note,
     owns myth-lore-category,
     owns myth-lore-visibility,
     plays myth-campaign-membership:element,
+    plays myth-adventure-template-part:part,
     plays myth-event-involvement:participant,
     plays myth-lore-about:lore,
     plays myth-lore-about:subject,
