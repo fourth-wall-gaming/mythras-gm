@@ -3928,10 +3928,13 @@ def _cascade(driver, campaign_id, established=()):
                  "holder": (a.get("holder") or {}).get("id")}
                 for a in _campaign_agendas(driver, campaign_id)]
 
-    # knowledge-gated activations (idempotent)
+    # knowledge-gated activations (idempotent). An agenda belonging to a
+    # template that has not started sleeps until the template does.
+    asleep = {aid for t in _campaign_templates(driver, campaign_id)
+              if t["status"] == "waiting" for aid in t["agendas"]}
     edges = _flatten_edges(_knowledge_edges(driver, campaign_id))
     reqs = _agenda_requirements(driver, campaign_id)
-    for a in eng.agendas_to_activate(flat, reqs, edges):
+    for a in eng.agendas_to_activate([f for f in flat if f["id"] not in asleep], reqs, edges):
         _set_attr(driver, "myth-agenda", a["id"], "myth-agenda-status", "active")
         for f in flat:
             if f["id"] == a["id"]:

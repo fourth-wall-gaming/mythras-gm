@@ -272,3 +272,50 @@ def test_forecast_and_context_carry_nearby_templates(db, tmp_path):
     assert [t["id"] for t in near] == [ids["tpl"]] and near[0]["status"] == "waiting"
     ctx = call("get-context", campaign=c, compact=True)
     assert [t["id"] for t in ctx["templates"]] == [ids["tpl"]]
+
+
+# ---------------------------------------------------------------------------
+# Final review: findings reproduced before they were fixed
+# ---------------------------------------------------------------------------
+
+def test_pinned_template_keeps_its_date_after_a_jump(db, tmp_path):
+    """Jumping past the pin starts it AT the pin: the timetable must not slide."""
+    c, ids = imported(tmp_path, {"at": "d2/day"})
+    t = call("tick", campaign=c, to="d10/day")
+    assert t["started_templates"][0]["when"] == "d2/day"
+    assert beat(c, ids["b1"])["when"] == "d3/night" and ids["b1"] in due_ids(t)
+
+
+def test_gated_agenda_stays_asleep_while_its_template_waits(db, tmp_path):
+    c_pkg = tmp_path / "pkg"
+    ids = write_package(c_pkg, {"needs": [{"contact": "LOC"}]})
+    fid = ids["agenda"].replace("agenda", "fact")
+    (c_pkg / "facts").mkdir()
+    (c_pkg / "facts" / "f.md").write_text(campaign_io._emit_frontmatter(
+        {"id": fid, "title": "The trade is possible", "status": "established"}) + "\n")
+    (c_pkg / "knowledge.json").write_text(json.dumps(
+        {"knows": [{"knower": ids["char"], "fact": fid}],
+         "agenda_requires": [{"agenda": ids["agenda"], "fact": fid}]}))
+    c = call("import-campaign", path=str(c_pkg))["id"]
+    call("tick", campaign=c, to="d1/day")
+    assert call("get-agenda", campaign=c, id=ids["agenda"])["agenda"]["status"] == "dormant"
+
+
+def test_a_storyline_behind_the_others_does_not_start_shared_templates(db, tmp_path):
+    c, ids = imported(tmp_path, {"needs": [{"contact": "LOC"}]})
+    stats = '{"STR": 11, "CON": 12, "SIZ": 11, "DEX": 12, "INT": 14, "POW": 15, "CHA": 12}'
+    lead = call("create-character", campaign=c, name="Leader", type="pc", species="humanoid",
+                stats=stats)["id"]
+    call("tick", campaign=c, to="d10/day")
+    call("create-storyline", campaign=c, name="Ahead", pcs=lead, at="d10/day", scene="a", session=1)
+    call("create-storyline", campaign=c, name="Behind", pcs=ids["pc"], at="d3/day", scene="b", session=1)
+    call("move-character", campaign=c, pc=ids["pc"], id=ids["pc"], location=ids["loc"])
+    t = call("tick", campaign=c, pc=ids["pc"], to="d3/dusk")
+    assert t["started_templates"] == []
+    assert call("list-templates", campaign=c, status="waiting")["templates"]
+
+
+def test_absolute_beat_in_a_triggered_template_is_refused(db, tmp_path):
+    write_package(tmp_path / "pkg", {"needs": [{"contact": "LOC"}]}, beat_when="d3/night")
+    err = call("import-campaign", path=str(tmp_path / "pkg"), ok=False)["error"]
+    assert "relative" in err

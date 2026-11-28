@@ -870,6 +870,13 @@ def _check_adventures(tree, idmap):
             if not b.get("template"):
                 gm.fail(f"beat {b.get('title')!r} has a relative time but no template")
     known = {t["id"] for t in tree["adventures"]}
+    triggered = {t["id"] for t in tree["adventures"]
+                 if (t.get("status") or "waiting") == "waiting" and t["start"].get("needs") is not None}
+    for b in tree["beats"]:
+        if b.get("template") in triggered and b.get("when"):
+            gm.fail(f"beat {b.get('title')!r}: a template that waits on a trigger has no date "
+                    f"yet, so its beats need a relative time ('+1/night') or a clock trigger, "
+                    f"not {b['when']!r}")
     for r in tree["agendas"] + tree["beats"]:
         if r.get("template") and r["template"] not in known:
             gm.fail(f"{r.get('title')!r} is tagged to template {r['template']!r}, "

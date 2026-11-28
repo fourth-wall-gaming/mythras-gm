@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 
+from storyline_tools import LOCAL_CASCADE
+
 FINAL = ('achieved', 'thwarted', 'abandoned')
 PART_TYPES = ('myth-agenda', 'myth-beat', 'myth-character', 'myth-location', 'myth-lore')
 
@@ -149,13 +151,20 @@ def install(ns):
         templates = campaign_templates(driver, cid)
         if not templates or now is None:
             return report
+        # A storyline behind the others is replaying dates the world has
+        # passed. Starting a shared template there would give every beat a
+        # time in the leaders' past; leave starts to the clock at the front.
+        historical = LOCAL_CASCADE.get()
         w = None
         for t in templates:
-            if t['status'] == 'waiting':
+            if t['status'] == 'waiting' and not historical:
                 if t['start'].get('needs') is not None and w is None:
                     w = world(driver, cid)
                 if eng.template_should_start(t['start'], now, w or {}):
-                    s = start(driver, cid, t['id'], now)
+                    # A pinned template starts at its pin even when the clock
+                    # jumped past it, so its timetable does not slide.
+                    pinned = t['start'].get('at')
+                    s = start(driver, cid, t['id'], eng.parse_time_key(pinned) if pinned else now)
                     report['started_templates'].append(
                         {'id': t['id'], 'title': t['title'], 'when': s['started_at'],
                          'clamped': s['clamped']})
