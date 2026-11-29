@@ -462,6 +462,22 @@ def _parse_arc_acts(path):
     return acts
 
 
+def arc_acts_from_file(path):
+    """The act skeleton with each act's span resolved to world-clock indices."""
+    acts = _parse_arc_acts(path)
+    for a in acts:
+        span = a["when"].replace("to", " ").split()
+        keys = [w for w in span if re.match(r"^d-?\d+(/\w+)?$", w)]
+        try:
+            a["index_from"] = eng.parse_time_key(
+                keys[0] if "/" in keys[0] else keys[0] + "/dawn")
+            a["index_to"] = eng.parse_time_key(
+                keys[-1] if "/" in keys[-1] else keys[-1] + "/night")
+        except (IndexError, ValueError):
+            a["index_from"] = a["index_to"] = None
+    return acts
+
+
 def _campaign_arc(driver, cid, now_index=None):
     """The plan, small enough to ride along with everything else.
 
@@ -516,19 +532,8 @@ def cmd_update_campaign(args):
             _set_attr(driver, "myth-campaign", args.campaign, "myth-played-pcs",
                       args.played)
         if args.arc_file is not None:
-            acts = _parse_arc_acts(args.arc_file)
-            for a in acts:
-                span = a["when"].replace("to", " ").split()
-                keys = [w for w in span if re.match(r"^d-?\d+(/\w+)?$", w)]
-                try:
-                    a["index_from"] = eng.parse_time_key(
-                        keys[0] if "/" in keys[0] else keys[0] + "/dawn")
-                    a["index_to"] = eng.parse_time_key(
-                        keys[-1] if "/" in keys[-1] else keys[-1] + "/night")
-                except (IndexError, ValueError):
-                    a["index_from"] = a["index_to"] = None
             _set_attr(driver, "myth-campaign", args.campaign, "myth-arc-json",
-                      json.dumps(acts))
+                      json.dumps(arc_acts_from_file(args.arc_file)))
         session = args.session_number
         if session is None:
             session = getattr(args, "session", None)

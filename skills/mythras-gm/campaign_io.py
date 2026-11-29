@@ -164,7 +164,7 @@ def export_campaign(campaign_id, outdir):
         camp = gm._get_entity(driver, "myth-campaign", campaign_id,
                               ["description", "content", "myth-game-date",
                                "myth-current-scene", "myth-session-number",
-                               "myth-time-index", "created-at"])
+                               "myth-time-index", "created-at", "myth-arc-json"])
         if not camp:
             gm.fail(f"No campaign '{campaign_id}'")
 
@@ -409,6 +409,8 @@ def export_campaign(campaign_id, outdir):
         "current_scene": camp.get("myth-current-scene"),
         "time_index": camp.get("myth-time-index"),
         "session_number": camp.get("myth-session-number"),
+        # The plan, parsed: the story file it came from may not travel with a save.
+        "arc_acts": _arc_acts(camp.get("myth-arc-json")) or None,
         "created_at": _ts(camp.get("created-at") or gm.get_timestamp()),
         "exported_at": gm.get_timestamp(),
     }
@@ -910,6 +912,26 @@ def _import_adventures(driver, tree, rid, link):
                               "myth-adventure-template", tid, "part", list(types), rid(pid))
 
 
+def _arc_acts(stored):
+    if isinstance(stored, str):
+        return json.loads(stored or "[]")
+    return stored or []
+
+
+def _manifest_arc(path, man):
+    """The act outline a package names: `arc:` is a story file inside the
+    package, `arc_acts:` the parsed outline an export writes. Checked before
+    anything is written, so a bad path leaves no half-imported campaign."""
+    if man.get("arc_acts"):
+        return _arc_acts(man["arc_acts"])
+    if not man.get("arc"):
+        return []
+    story = os.path.join(path, man["arc"])
+    if not os.path.isfile(story):
+        gm.fail(f"campaign.yaml names arc '{man['arc']}', which is not in the package")
+    return gm.arc_acts_from_file(story)
+
+
 def import_campaign(path, new_name=None, new_ids=False):
     tree = _read_tree(path)
     man = tree["manifest"]
@@ -935,6 +957,7 @@ def import_campaign(path, new_name=None, new_ids=False):
         return idmap.get(old, old) if old else old
 
     _check_adventures(tree, idmap)
+    arc = _manifest_arc(path, man)
 
     with gm.get_driver() as driver:
         cid = rid(man["id"])
@@ -953,7 +976,8 @@ def import_campaign(path, new_name=None, new_ids=False):
              + _opt("content", man.get("content"))
              + _opt("myth-game-date", man.get("game_date"))
              + _opt("myth-current-scene", man.get("current_scene"))
-             + _opt("myth-time-index", man.get("time_index"), quote=False) + ";")
+             + _opt("myth-time-index", man.get("time_index"), quote=False)
+             + _opt("myth-arc-json", json.dumps(arc) if arc else None) + ";")
         gm._write(driver, q)
 
         def link(eid, etype):

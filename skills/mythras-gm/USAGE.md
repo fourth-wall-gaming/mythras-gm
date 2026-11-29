@@ -684,6 +684,13 @@ so the campaign imports cleanly into any database; all relations — presence,
 faction membership, lore links, encounter rosters, event involvement — are
 rebuilt). The round trip is lossless.
 
+**The story plan.** Put `arc: "setting/the-story.md"` in `campaign.yaml` and the
+import loads that file's `# ACT` outline into the save, exactly as
+`update-campaign --arc-file` would, so the arc rides on `forecast`, `tick` and
+`get-context` from the first session. A path that is not in the package fails
+the import before anything is written. An export writes the parsed outline back
+as `arc_acts:`, because the story file does not travel with a save.
+
 ## Files
 
 | File | Purpose |
