@@ -137,6 +137,26 @@ def test_variant_sheet_is_written_back_to_its_file(throwaway_database, tmp_path,
     assert sheet["description"] == "druid"
 
 
+def test_an_export_carries_nothing_from_the_rules_home(throwaway_database, tmp_path, home):
+    """Owned text lives in the rules home and nowhere else: an export of a
+    campaign on an owned ruleset names the ruleset and carries none of it."""
+    db(throwaway_database)
+    owned_cf(home)
+    src = home / "sources" / "secret-book"
+    src.mkdir(parents=True)
+    (src / "page-0001.md").write_text("# Owned\n\nOWNED-TEXT-MARKER\n")
+    pkg = tmp_path / "pkg"
+    write_package(pkg, {"at": "d1/day"})
+    set_manifest(pkg, ruleset="cf")
+    c = call("import-campaign", path=str(pkg))["id"]
+    out = tmp_path / "out"
+    call("export-campaign", campaign=c, output=str(out))
+    for f in out.rglob("*"):
+        if f.is_file():
+            text = f.read_text(errors="ignore")
+            assert "OWNED-TEXT-MARKER" not in text and str(home) not in text, f
+
+
 def test_create_and_update_campaign_take_a_ruleset(throwaway_database):
     db(throwaway_database)
     c = call("create-campaign", name="Ruleset test", ruleset="cfi")["id"]
