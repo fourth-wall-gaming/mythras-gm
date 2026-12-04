@@ -5514,6 +5514,24 @@ def cmd_search_rules(args):
          "count": len(hits), "results": hits})
 
 
+def cmd_ingest_book(args):
+    """An owner's PDF into their own rules home: extract, add the book to an
+    owned ruleset, build its index. --check shows the section tree and writes
+    nothing. The text never leaves this machine."""
+    import pdf_ingest
+    pdf = os.path.expanduser(args.pdf)
+    if not os.path.isfile(pdf):
+        fail(f"No such PDF: {pdf}")
+    r = _rules_call(pdf_ingest.ingest_book, pdf, args.book_id, args.title or args.book_id,
+                    args.ruleset, skeleton=args.skeleton, check=bool(args.check))
+    if r.get("check"):
+        # The section tree is for the owner's eyes: headings and pages, no text.
+        r["sections"] = r["sections"][: args.show or 80]
+    else:
+        r.pop("sections", None)
+    out({"success": True, **r})
+
+
 def cmd_get_skeleton(args):
     """The bare bones of the active ruleset and where the detail lives. Load it
     once at session start; drill down with get-passage or search-rules."""
@@ -6834,6 +6852,18 @@ def build_parser():
     s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
     s.add_argument("--limit", type=int, default=5)
     s.add_argument("--book", help="only this book id within the ruleset")
+
+    s = sub.add_parser("ingest-book",
+                       help="Index a rulebook PDF you own, locally, into an owned ruleset "
+                            "(needs: uv sync --extra ingest)")
+    s.add_argument("--pdf", required=True)
+    s.add_argument("--book-id", required=True, help="short id, e.g. classic-fantasy")
+    s.add_argument("--title", help="the book's title, used in citations")
+    s.add_argument("--ruleset", required=True, help="owned ruleset to add it to, e.g. cf")
+    s.add_argument("--skeleton", help="ORC skeleton a NEW ruleset borrows: cfi or mythras-imperative")
+    s.add_argument("--check", action="store_true",
+                   help="show the section tree and chunk count; write nothing")
+    s.add_argument("--show", type=int, default=80, help="sections to list with --check")
 
     s = sub.add_parser("get-skeleton",
                        help="The ruleset's bare bones and where to look; load once per session")

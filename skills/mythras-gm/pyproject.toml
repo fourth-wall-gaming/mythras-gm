@@ -14,7 +14,6 @@ dependencies = [
 [project.optional-dependencies]
 # Only for owners ingesting their own PDFs (ingest-book); players never need it.
 ingest = [
-    "kreuzberg>=3.0.0",
     "pypdf>=5.0.0",
     "cryptography>=42.0.0",
 ]

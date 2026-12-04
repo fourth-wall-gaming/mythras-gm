@@ -15,6 +15,7 @@ reads is the CFI one, borrowed.
 No server, no API key: Qdrant runs in embedded local mode, and the embedding
 models are fastembed's ONNX builds, cached under the rules home.
 """
+import collections
 import glob
 import hashlib
 import json
@@ -305,19 +306,27 @@ def _chunk_pages(book, ruleset_id, licence):
     Sections run across pages, so the pages are joined with a marker line that
     records where each page starts, and every chunk is stamped with the page
     its text begins on."""
-    pages = sorted(glob.glob(os.path.join(book["source"], "page-*.md")))
-    if not pages:
+    files = sorted(glob.glob(os.path.join(book["source"], "page-*.md")))
+    if not files:
         raise RulesetError(f"book '{book['id']}' has no extracted pages under {book['source']}")
-    joined = []
-    for p in pages:
-        n = int(re.search(r"page-(\d+)", p).group(1))
-        joined.append(f"⁣PAGE {n}⁣")
-        joined.append(open(p, encoding="utf-8").read())
-    text = "\n".join(joined)
+    pages = [(int(re.search(r"page-(\d+)", p).group(1)), open(p, encoding="utf-8").read())
+             for p in files]
     manifest = os.path.join(book["source"], "manifest.json")
     title = book.get("title") or book["id"]
     if os.path.isfile(manifest):
         title = json.load(open(manifest)).get("title", title)
+    return chunk_page_texts(pages, book["id"], title, ruleset_id, licence)
+
+
+def chunk_page_texts(pages, book_id, title, ruleset_id, licence):
+    """Chunk [(page_no, markdown)] -- the same cut whether the pages are on disk
+    or still in memory (ingest-book --check)."""
+    joined = []
+    for n, md in pages:
+        joined.append(f"⁣PAGE {n}⁣")
+        joined.append(md)
+    text = "\n".join(joined)
+    book = {"id": book_id}
     # Chapters are top-level headings; a book with none is one chapter.
     out, chapter, buf = [], (slugify(title), title), []
 
@@ -325,15 +334,24 @@ def _chunk_pages(book, ruleset_id, licence):
         if buf:
             out.extend(_page_chunks("\n".join(buf), book["id"], chapter, ruleset_id, licence))
 
+    page_line = None
     for line in text.split("\n"):
+        if _PAGE_MARK.search(line):
+            page_line = line
         m = _HEADING.match(line)
         if m and len(m.group(1)) == 1:
             emit()
             t = _clean_heading(m.group(2))
-            chapter, buf = (slugify(t), t), []
-            # keep the current page marker in force for the new chapter
+            # The new chapter starts on the page in force, not on page 1.
+            chapter, buf = (slugify(t), t), ([page_line] if page_line else [])
         buf.append(line)
     emit()
+    # Chapter ids must stay unique if two chapters share a title.
+    seen = collections.Counter()
+    for c in out:
+        seen[c["id"]] += 1
+        if seen[c["id"]] > 1:
+            c["id"] = f"{c['id']}~{seen[c['id']]}"
     return out
 
 
