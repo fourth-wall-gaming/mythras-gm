@@ -674,4 +674,112 @@ def get_passage(chunk_id, ruleset_id):
 def curated_chunks(rs):
     """Curated graph entries that belong in this ruleset's index. Owned
     rulesets never get any: nothing is written from an owned book."""
-    return []
+    if rs.get("origin") != "shipped":
+        return []
+    out = []
+    sid = rs.get("skeleton")
+    if sid == rs["id"]:
+        for p in skeleton_pieces(sid):
+            out.append({"id": p["id"], "ruleset": rs["id"], "book": "skeleton",
+                        "chapter": "Skeleton", "section_path": ["Skeleton", p["title"]],
+                        "page": None, "licence": "orc", "kind": "curated",
+                        "rule_id": p["id"], "text": p["content"]})
+    return out
+
+
+# --------------------------------------------------------------------------
+# Skeletons -- the bare bones of a ruleset and where the detail lives.
+#
+# Written by hand from the ORC SRDs and shipped; never read from the rules
+# home, so nothing derived from an owned book can become one. An owned ruleset
+# names the shipped skeleton it borrows (`skeleton: cfi`), and its topics turn
+# into searches of the owner's own books.
+# --------------------------------------------------------------------------
+
+def _skeleton_file(sid):
+    return os.path.join(SHIPPED_RULESETS, f"{sid}.skeleton.md")
+
+
+def parse_skeleton(sid):
+    p = _skeleton_file(sid)
+    if not os.path.isfile(p):
+        raise RulesetError(
+            f"No skeleton '{sid}'. Skeletons are written from the ORC rules and "
+            f"shipped: {', '.join(sorted(os.path.basename(x)[:-12] for x in glob.glob(os.path.join(SHIPPED_RULESETS, '*.skeleton.md'))))}")
+    title, entries, cur = sid, [], None
+    for line in open(p, encoding="utf-8").read().split("\n"):
+        if line.startswith("# "):
+            title = line[2:].strip()
+        elif line.startswith("## "):
+            cur = {"name": line[3:].strip(), "slug": slugify(line[3:]), "summary": "",
+                   "engine": "", "more": [], "facets": {}}
+            entries.append(cur)
+        elif cur is None or not line.strip():
+            continue
+        elif line.startswith("engine:"):
+            cur["engine"] = line[7:].strip()
+        elif line.startswith("more:"):
+            for part in line[5:].split(" ; "):
+                topic, _, pin = part.partition("->")
+                cur["more"].append((topic.strip(), pin.strip()))
+        elif line.startswith("facets:"):
+            for kv in line[7:].split(","):
+                d, _, v = kv.strip().partition("=")
+                if d and v:
+                    cur["facets"].setdefault(d.strip(), []).append(v.strip())
+        else:
+            cur["summary"] = (cur["summary"] + " " + line.strip()).strip()
+    return {"id": sid, "title": title, "entries": entries}
+
+
+def resolve_skeleton(ruleset_id):
+    """The skeleton as the GM reads it for this ruleset: pins when the ruleset
+    is the skeleton's own, search hints into its own books when it borrows."""
+    rs = load_ruleset(ruleset_id)
+    sid = rs.get("skeleton")
+    if not sid:
+        raise RulesetError(
+            f"ruleset '{rs['id']}' names no skeleton. Add `skeleton: cfi` or "
+            f"`skeleton: mythras-imperative` to its YAML.")
+    sk = parse_skeleton(sid)
+    borrowed = sid != rs["id"]
+    entries = []
+    for e in sk["entries"]:
+        more = []
+        for topic, pin in e["more"]:
+            if borrowed:
+                more.append({"topic": topic,
+                             "search": f'search-rules "{topic}" --ruleset {rs["id"]}'})
+            else:
+                more.append({"topic": topic, "id": pin})
+        entries.append({"name": e["name"], "summary": e["summary"], "engine": e["engine"],
+                        "more": more, "facets": e["facets"]})
+    return {"ruleset": rs["id"], "skeleton": sid, "title": sk["title"],
+            "borrowed": borrowed, "entries": entries}
+
+
+def render_skeleton(resolved):
+    """Compact text for the GM's context: one block per entry."""
+    lines = [resolved["title"] + (f"  (borrowed by {resolved['ruleset']}: topics search "
+                                  f"its own books)" if resolved["borrowed"] else ""), ""]
+    for e in resolved["entries"]:
+        lines.append(f"{e['name'].upper()}: {e['summary']}")
+        lines.append(f"  engine: {e['engine']}")
+        lines.append("  more: " + " ; ".join(
+            f"{m['topic']} -> {m.get('id') or m['search']}" for m in e["more"]))
+    return "\n".join(lines)
+
+
+def skeleton_pieces(sid):
+    """Skeleton entries as curated rule pieces for the TypeDB facet graph."""
+    sk = parse_skeleton(sid)
+    out = []
+    for e in sk["entries"]:
+        content = "\n".join([e["summary"], f"engine: {e['engine']}",
+                             "more: " + " ; ".join(f"{t} -> {p}" for t, p in e["more"])])
+        kind = (e["facets"].get("kind") or ["reference"])[0]
+        out.append({"id": f"skeleton/{sid}/{e['slug']}", "title": e["name"],
+                    "category": "skeleton", "domain": "skeleton", "topic": e["slug"],
+                    "kind": kind, "summary": e["summary"], "content": content,
+                    "facets": e["facets"], "links": [], "licence": "orc", "system": sid})
+    return out

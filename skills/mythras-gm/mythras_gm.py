@@ -5448,6 +5448,16 @@ def cmd_search_rules(args):
          "count": len(hits), "results": hits})
 
 
+def cmd_get_skeleton(args):
+    """The bare bones of the active ruleset and where the detail lives. Load it
+    once at session start; drill down with get-passage or search-rules."""
+    rid, source = _rules_ruleset(args)
+    sk = _rules_call(ri.resolve_skeleton, rid)
+    out({"success": True, "ruleset": rid, "ruleset_from": source,
+         "skeleton": sk["skeleton"], "borrowed": sk["borrowed"],
+         "entries": sk["entries"], "text": ri.render_skeleton(sk)})
+
+
 def cmd_get_passage(args):
     rid, source = _rules_ruleset(args)
     p = _rules_call(ri.get_passage, args.id, rid)
@@ -6746,6 +6756,10 @@ def build_parser():
     s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
     s.add_argument("--limit", type=int, default=5)
     s.add_argument("--book", help="only this book id within the ruleset")
+
+    s = sub.add_parser("get-skeleton",
+                       help="The ruleset's bare bones and where to look; load once per session")
+    s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
 
     s = sub.add_parser("get-passage", help="Full text of one search result, with its citation")
     s.add_argument("--id", required=True)

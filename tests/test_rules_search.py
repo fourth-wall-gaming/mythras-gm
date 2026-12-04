@@ -62,7 +62,7 @@ def test_search_is_scoped_to_one_ruleset(home):
     toy = ri.search("turning undead", "toy", limit=10)
     assert toy and all(h["id"].startswith("toy-book/") for h in toy)
     cfi = ri.search("turning undead", "cfi", limit=10)
-    assert all(h["id"].startswith("cfi-srd/") for h in cfi)
+    assert all(h["id"].startswith(("cfi-srd/", "skeleton/cfi/")) for h in cfi)
 
 
 def test_a_shipped_index_builds_itself_on_first_search(home):
