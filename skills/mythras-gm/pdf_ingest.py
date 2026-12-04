@@ -119,12 +119,15 @@ def pages_to_markdown(extracted):
                             if s >= body * HEADING_RATIO}, reverse=True)
     level_of = {s: min(i + 1, 4) for i, s in enumerate(heading_sizes)}
 
-    seen_on = collections.Counter()
+    # Running headers and footers: the same text at the same size near the top
+    # or bottom of several pages (a chapter's running head recurs only within
+    # the chapter, so a whole-book fraction would miss it). Keyed by size too,
+    # so the chapter's own title page -- same words, display type -- survives.
+    edge = collections.Counter()
     for _, lines in pages:
-        for t in {_norm(t) for _, t in lines}:
-            seen_on[t] += 1
-    repeated = {t for t, c in seen_on.items()
-                if len(pages) >= 5 and c >= max(3, REPEAT_FRACTION * len(pages))}
+        for size, t in {(s, _norm(t)) for s, t in lines[:3] + lines[-3:]}:
+            edge[(size, t)] += 1
+    repeated = {k for k, c in edge.items() if c >= 3}
 
     marks = collections.defaultdict(list)
     for depth, title, pno in outline:
@@ -132,17 +135,31 @@ def pages_to_markdown(extracted):
 
     out = []
     for pno, lines in pages:
-        md, prev_text = [], None
+        md, prev_text, drop_cap = [], None, ""
         found = set()
+        last_heading = None              # (index in md, size) of a heading with no body yet
         for size, text in lines:
             nt = _norm(text)
-            if not nt or re.fullmatch(r"\d{1,4}", nt) or nt in repeated:
+            if not nt or re.fullmatch(r"\d{1,4}", nt) or (size, nt) in repeated:
                 continue
+            if size in level_of and len(re.sub(r"[^A-Za-z]", "", text)) <= 1:
+                drop_cap = text.strip()   # an initial: it belongs to the next word
+                continue
+            if drop_cap:
+                text, drop_cap = drop_cap + text, ""
             if size in level_of and len(text) <= MAX_HEADING_CHARS and re.search(r"[A-Za-z]", text):
+                if last_heading and last_heading[1] == size:
+                    # A heading set on two lines is one heading.
+                    i = last_heading[0]
+                    md[i] = md[i] + " " + text
+                    found.add(_norm(md[i].lstrip("# ")))
+                    continue
                 md += ["", "#" * level_of[size] + " " + text, ""]
+                last_heading = (len(md) - 2, size)
                 found.add(nt)
                 prev_text = None
                 continue
+            last_heading = None
             if prev_text and re.search(r"[.!?:]$", prev_text) and text[:1].isupper():
                 md.append("")
             md.append(text)

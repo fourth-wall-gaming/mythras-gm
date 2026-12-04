@@ -52,6 +52,24 @@ def test_page_numbers_in_the_footer_are_dropped(pdf):
     assert not any(line.strip() == "2" for line in pages[1][1].splitlines())
 
 
+def test_layout_artefacts_of_a_real_rulebook(tmp_path):
+    """What the Classic Fantasy PDF actually does: a chapter running head at
+    the top of every page, a drop-cap initial, and headings set on two lines."""
+    p = tmp_path / "book.pdf"
+    body = (11, "Body text that is long enough to set the body type size here.")
+    make_pdf(str(p), [
+        [(12, "3: CLASSES"), (60, "3: Classes"), (40, "C"), (11, "lerics serve the gods."), body],
+        [(12, "3: CLASSES"), (24, "Step 2: Characteristics"), (24, "and Attributes"), body, body],
+        [(12, "3: CLASSES"), (16, "Druid"), body, body],
+        [(12, "3: CLASSES"), (16, "Rogue"), body, body],
+    ])
+    pages = dict(pi.pages_to_markdown(pi.extract_pdf(str(p))))
+    assert "# 3: Classes" in pages[1] and pages[1].count("3: CLASSES") == 0
+    assert "Clerics serve the gods." in pages[1]
+    assert "## Step 2: Characteristics and Attributes" in pages[2]
+    assert not any(l.startswith("#") and l.endswith(" C") for l in pages[1].splitlines())
+
+
 def test_check_writes_nothing(home, pdf):
     r = pi.ingest_book(pdf, "toy-book", "Toy Rules", "toy", skeleton="cfi", check=True)
     assert r["pages"] == 3 and r["chunks"] >= 3
