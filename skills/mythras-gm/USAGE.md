@@ -122,7 +122,7 @@ and the index live under the **rules home** (`~/.claude/mythras-gm/rules/`, or
 git work tree.
 
 ```bash
-uv sync --project $GM --extra ingest           # once: kreuzberg, pypdf, cryptography
+uv sync --project $GM --extra ingest           # once: pypdf, cryptography
 gm ingest-book --pdf "~/Books/Classic_Fantasy.pdf" --book-id classic-fantasy \
    --title "Classic Fantasy" --ruleset cf --skeleton cfi --check   # look first
 gm ingest-book --pdf ... --book-id classic-fantasy --title "Classic Fantasy" \
