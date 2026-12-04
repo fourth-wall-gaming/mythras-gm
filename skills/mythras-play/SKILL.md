@@ -28,7 +28,8 @@ wrong voice, because the wrong voice feels like competence.
    play. A new PC gets `create-storyline` first. With `NO SAGA LINE` or
    `between adventures`, set the saga and pitch before opening a scene (the
    `mythras-scenario` skill). With `clocks_ahead`, run `fixed-history` before
-   ticking.
+   ticking. Then **`get-skeleton`** once: the campaign's ruleset in a page and
+   a half, and where each rule's detail lives (`search-rules` / `get-passage`).
 
 4. **`tick --campaign <id> --to "<time key>"`** if the clock has moved. Watches
    are `dawn / day / dusk / night`. Roll every beat that comes due, including

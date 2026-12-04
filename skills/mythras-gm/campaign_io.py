@@ -758,8 +758,8 @@ is **not the save game**, and editing it does not change the game.
   `log-event`, `set-scene`, `update-character`, `add-lore`, etc. Never hand-edit
   the JSON/markdown here to change game state — those edits don't reach TypeDB and
   are lost on the next export.
-- **Load rules lazily** from the rules graph (`query-rules`, `get-rule`) — never
-  read `rules/*.md` wholesale into context.
+- **Load rules lazily**: `get-skeleton` once, then `search-rules` /
+  `get-passage` in the campaign's ruleset — never read rulebooks wholesale.
 - **Re-export** (`export-campaign`) when you want a fresh file snapshot for git.
 
 Campaign id: `{campaign_id}`
