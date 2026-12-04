@@ -372,3 +372,306 @@ def chunk_ruleset(rs):
     for book in rs["books"]:
         chunks += chunk_book(book, rs["id"], rs.get("licence", "orc"))
     return chunks
+
+
+# --------------------------------------------------------------------------
+# Embedders
+# --------------------------------------------------------------------------
+
+class StubEmbedder:
+    """A deterministic bag of words, for tests: no download, no model."""
+    name = "stub"
+    sparse_name = "stub-bm25"
+    dim = 256
+
+    @staticmethod
+    def _tokens(text):
+        return re.findall(r"[a-z0-9]+", text.lower())
+
+    def _dense(self, text):
+        v = [0.0] * self.dim
+        for t in self._tokens(text):
+            v[int(hashlib.md5(t.encode()).hexdigest(), 16) % self.dim] += 1.0
+        n = sum(x * x for x in v) ** 0.5 or 1.0
+        return [x / n for x in v]
+
+    def _sparse(self, text):
+        counts = {}
+        for t in self._tokens(text):
+            i = int(hashlib.md5(t.encode()).hexdigest()[:7], 16)
+            counts[i] = counts.get(i, 0.0) + 1.0
+        return sorted(counts), [counts[i] for i in sorted(counts)]
+
+    def dense(self, texts):
+        return [self._dense(t) for t in texts]
+
+    def dense_query(self, q):
+        return self._dense(q)
+
+    def sparse(self, texts):
+        return [self._sparse(t) for t in texts]
+
+    def sparse_query(self, q):
+        return self._sparse(q)
+
+
+class FastEmbedder:
+    """fastembed's ONNX models, cached under the rules home so nothing lands in
+    the plugin. The first build downloads them (about 200 MB, once)."""
+    name = DENSE_MODEL
+    sparse_name = SPARSE_MODEL
+
+    def __init__(self):
+        try:
+            from fastembed import SparseTextEmbedding, TextEmbedding
+        except ImportError as exc:      # pragma: no cover - dependency is declared
+            raise RulesetError(f"fastembed is not installed: {exc}") from exc
+        cache = os.path.join(rules_home(), "models")
+        guard_target(cache)
+        os.makedirs(cache, exist_ok=True)
+        self._d = TextEmbedding(DENSE_MODEL, cache_dir=cache)
+        self._s = SparseTextEmbedding(SPARSE_MODEL, cache_dir=cache)
+        self.dim = len(next(iter(self._d.query_embed("probe"))))
+
+    def dense(self, texts):
+        return [v.tolist() for v in self._d.embed(texts, batch_size=64)]
+
+    def dense_query(self, q):
+        return next(iter(self._d.query_embed(q))).tolist()
+
+    def sparse(self, texts):
+        return [(e.indices.tolist(), e.values.tolist()) for e in self._s.embed(texts, batch_size=64)]
+
+    def sparse_query(self, q):
+        e = next(iter(self._s.query_embed(q)))
+        return e.indices.tolist(), e.values.tolist()
+
+
+_EMBEDDER = {}
+
+
+def get_embedder():
+    kind = os.getenv("MYTHRAS_EMBEDDER", "fastembed")
+    key = (kind, rules_home())
+    if key not in _EMBEDDER:
+        _EMBEDDER[key] = StubEmbedder() if kind == "stub" else FastEmbedder()
+    return _EMBEDDER[key]
+
+
+def _embedder_names():
+    """The names a manifest is checked against, without loading a model."""
+    if os.getenv("MYTHRAS_EMBEDDER", "fastembed") == "stub":
+        return StubEmbedder.name, StubEmbedder.sparse_name
+    return DENSE_MODEL, SPARSE_MODEL
+
+
+# --------------------------------------------------------------------------
+# The index
+# --------------------------------------------------------------------------
+
+LOCK_WAIT_SECONDS = 5.0
+
+
+def index_dir(ruleset_id):
+    return os.path.join(rules_home(), "index", ruleset_id)
+
+
+def _open_client(path):
+    """Open an embedded Qdrant folder, waiting briefly if another process holds
+    it. Local mode allows one client per folder, so the rules-lookup agent and
+    the GM's own CLI can collide; a short retry absorbs the ordinary case."""
+    from qdrant_client import QdrantClient
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            return QdrantClient(path=path)
+        except (RuntimeError, BlockingIOError) as exc:
+            if "already accessed" not in str(exc) and not isinstance(exc, BlockingIOError):
+                raise
+            if time.monotonic() >= deadline:
+                raise IndexLocked(
+                    f"the rules index at {path} is open in another process; "
+                    "wait for it to finish (a build or another search) and retry") from exc
+            time.sleep(0.2)
+
+
+def _fingerprint(rs):
+    h = hashlib.sha1()
+    for book in rs["books"]:
+        files = (_chapter_files(book["source"]) if book["kind"] == "markdown"
+                 else sorted(glob.glob(os.path.join(book["source"], "page-*.md"))))
+        for p in files:
+            h.update(os.path.basename(p).encode())
+            h.update(open(p, "rb").read())
+    for c in curated_chunks(rs):
+        h.update(c["id"].encode())
+        h.update(c["text"].encode())
+    return h.hexdigest()
+
+
+def _manifest(ruleset_id):
+    p = os.path.join(index_dir(ruleset_id), "manifest.json")
+    return json.load(open(p)) if os.path.isfile(p) else None
+
+
+def _point_id(ruleset_id, chunk_id):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"mythras-rules:{ruleset_id}:{chunk_id}"))
+
+
+def build_index(ruleset_id, rebuild=False):
+    """(Re)build one ruleset's index. Built into a sibling folder and swapped in,
+    so an interrupted build never leaves a half index where search will look."""
+    import shutil
+    from qdrant_client import models
+    rs = load_ruleset(ruleset_id)
+    target = index_dir(rs["id"])
+    guard_target(target)
+    if not rebuild and index_state(rs["id"])[0] == "current":
+        return _manifest(rs["id"])
+    chunks = chunk_ruleset(rs) + curated_chunks(rs)
+    emb = get_embedder()
+    tmp = target + ".building"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    client = _open_client(tmp)
+    try:
+        client.create_collection(
+            COLLECTION,
+            vectors_config={"dense": models.VectorParams(size=emb.dim, distance=models.Distance.COSINE)},
+            sparse_vectors_config={"bm25": models.SparseVectorParams(modifier=models.Modifier.IDF)})
+        texts = [" > ".join(c["section_path"]) + "\n" + c["text"] for c in chunks]
+        for i in range(0, len(chunks), 256):
+            batch, btexts = chunks[i:i + 256], texts[i:i + 256]
+            dv, sv = emb.dense(btexts), emb.sparse(btexts)
+            client.upsert(COLLECTION, points=[
+                models.PointStruct(
+                    id=_point_id(rs["id"], c["id"]),
+                    vector={"dense": d, "bm25": models.SparseVector(indices=s[0], values=s[1])},
+                    payload=c)
+                for c, d, s in zip(batch, dv, sv)])
+    finally:
+        client.close()
+    manifest = {
+        "ruleset": rs["id"], "title": rs.get("title"), "licence": rs.get("licence"),
+        "books": [{"id": b["id"], "title": b.get("title")} for b in rs["books"]],
+        "chunks": len(chunks), "dense_model": emb.name, "sparse_model": emb.sparse_name,
+        "chunker_version": CHUNKER_VERSION, "source_fingerprint": _fingerprint(rs),
+        "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    with open(os.path.join(tmp, "manifest.json"), "w") as f:
+        json.dump(manifest, f, indent=2)
+    shutil.rmtree(target, ignore_errors=True)
+    os.replace(tmp, target)
+    return manifest
+
+
+def index_state(ruleset_id):
+    """('current' | 'stale' | 'missing', why)."""
+    m = _manifest(ruleset_id)
+    if not m:
+        return "missing", None
+    dense, sparse = _embedder_names()
+    rs = load_ruleset(ruleset_id)
+    if m.get("chunker_version") != CHUNKER_VERSION:
+        return "stale", "chunker changed"
+    if (m.get("dense_model"), m.get("sparse_model")) != (dense, sparse):
+        return "stale", "embedding model changed"
+    if m.get("source_fingerprint") != _fingerprint(rs):
+        return "stale", "source changed"
+    return "current", None
+
+
+def ensure_index(ruleset_id):
+    """A current index for the ruleset. A shipped one builds itself; an owned
+    one that was never built says how to build it, because building it may
+    mean ingesting a book first."""
+    rs = load_ruleset(ruleset_id)
+    state, _why = index_state(rs["id"])
+    if state == "current":
+        return _manifest(rs["id"])
+    if state == "missing" and rs["origin"] == "owned":
+        raise IndexMissing(
+            f"ruleset '{rs['id']}' has no index yet. Run: "
+            f"mythras_gm.py build-index --ruleset {rs['id']}  "
+            "(or ingest-book to add a book to it first)")
+    return build_index(rs["id"], rebuild=True)
+
+
+def citation(chunk, book_titles=None):
+    title = (book_titles or {}).get(chunk["book"], chunk["book"])
+    s = " › ".join([title] + list(chunk["section_path"]))
+    if chunk.get("page"):
+        s += f" (p. {chunk['page']})"
+    if chunk.get("kind") == "curated":
+        s = f"[curated: {chunk.get('rule_id')}] " + s
+    return s
+
+
+def _titles(rs):
+    return {b["id"]: b.get("title") or b["id"] for b in rs["books"]}
+
+
+def _snippet(text):
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= SNIPPET_CHARS:
+        return text
+    return text[:SNIPPET_CHARS].rsplit(" ", 1)[0] + "…"
+
+
+def search(query, ruleset_id, limit=5, book=None):
+    """Keyword and meaning at once: a BM25 prefetch and a dense prefetch, fused
+    by reciprocal rank. Always one ruleset; never a blend of two."""
+    from qdrant_client import models
+    rs = load_ruleset(ruleset_id)
+    ensure_index(rs["id"])
+    emb = get_embedder()
+    dq = emb.dense_query(query)
+    si, sv = emb.sparse_query(query)
+    flt = None
+    if book:
+        flt = models.Filter(must=[models.FieldCondition(key="book", match=models.MatchValue(value=book))])
+    depth = max(20, limit * 4)
+    client = _open_client(index_dir(rs["id"]))
+    try:
+        res = client.query_points(
+            COLLECTION,
+            prefetch=[
+                models.Prefetch(query=dq, using="dense", limit=depth, filter=flt),
+                models.Prefetch(query=models.SparseVector(indices=si, values=sv), using="bm25",
+                                limit=depth, filter=flt),
+            ],
+            query=models.FusionQuery(fusion=models.Fusion.RRF), limit=limit, with_payload=True)
+    finally:
+        client.close()
+    titles = _titles(rs)
+    return [{"id": p.payload["id"], "citation": citation(p.payload, titles),
+             "score": round(p.score, 4), "page": p.payload.get("page"),
+             "kind": p.payload.get("kind"), "snippet": _snippet(p.payload["text"])}
+            for p in res.points]
+
+
+_CHUNK_CACHE = {}
+
+
+def _chunks_by_id(rs):
+    key = (rs["id"], rs["origin"], _fingerprint(rs))
+    if key not in _CHUNK_CACHE:
+        _CHUNK_CACHE[key] = {c["id"]: c for c in chunk_ruleset(rs) + curated_chunks(rs)}
+    return _CHUNK_CACHE[key]
+
+
+def get_passage(chunk_id, ruleset_id):
+    """One chunk in full. Cut fresh from the books -- the chunker is
+    deterministic -- so this needs no index and works before the first build."""
+    rs = load_ruleset(ruleset_id)
+    c = _chunks_by_id(rs).get(chunk_id)
+    if not c:
+        raise RulesetError(f"No passage '{chunk_id}' in ruleset '{rs['id']}'")
+    return {"id": c["id"], "ruleset": rs["id"], "citation": citation(c, _titles(rs)),
+            "page": c.get("page"), "kind": c.get("kind"), "text": c["text"]}
+
+
+def curated_chunks(rs):
+    """Curated graph entries that belong in this ruleset's index. Owned
+    rulesets never get any: nothing is written from an owned book."""
+    return []
