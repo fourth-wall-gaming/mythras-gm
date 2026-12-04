@@ -7,8 +7,9 @@ topic: "powers"
 kind: "procedure"
 summary: "CFI resolves spells. Everything CFI has no entry for is a Mythras Power. No new spells are ever written."
 facets: {"phase": ["casting"], "kind": ["procedure"], "magic-system": ["powers"], "licence": ["ours"]}
-links: ["magic/superpowers", "magic/limits", "magic/which-book", "magic/cfi/spell-list"]
+links: ["skeleton/mythras-imperative/superpowers", "magic/which-book", "skeleton/cfi/spell-traits-and-descriptions"]
 licence: "ours"
+system: "cfi"
 ---
 
 Two systems, and the line between them is not about flavour. It is about where

@@ -393,7 +393,7 @@ def cmd_create_campaign(args):
         # A save that predates dual-ruleset support has no myth-system; writing
         # it there fails the insert outright. Mythras is the default anyway.
         if declared(driver, "myth-system"):
-            q += f', has myth-system "{escape_string(args.system)}"'
+            q += f', has myth-system "{escape_string(_campaign_ruleset_arg(args) or ri.DEFAULT_RULESET)}"'
         q += ";"
         _write(driver, q)
     out({"success": True, "id": cid})
@@ -409,7 +409,8 @@ def cmd_get_campaign(args):
                          "myth-arc-json"])
     if not c:
         fail(f"No campaign '{args.campaign}'")
-    c.setdefault("myth-system", "mythras")
+    c["myth-system"] = ri.canonical_ruleset(c.get("myth-system"))
+    c["ruleset"] = c["myth-system"]
     out({"success": True, "campaign": c})
 
 
@@ -522,8 +523,9 @@ def cmd_update_campaign(args):
             _set_attr(driver, "myth-campaign", args.campaign, "description", args.description)
         if getattr(args, "narrative", None) is not None:
             _set_attr(driver, "myth-campaign", args.campaign, "content", args.narrative)
-        if getattr(args, "system", None) is not None:
-            _set_attr(driver, "myth-campaign", args.campaign, "myth-system", args.system)
+        if _campaign_ruleset_arg(args):
+            _set_attr(driver, "myth-campaign", args.campaign, "myth-system",
+                      _campaign_ruleset_arg(args))
         if args.game_date is not None:
             _set_attr(driver, "myth-campaign", args.campaign, "myth-game-date", args.game_date)
         if args.staging_notes is not None:
@@ -4839,9 +4841,11 @@ def cmd_init_db(args):
     # load-rules is scoped to one at a time, so loading only the default left a
     # database with no CFI spells in it -- which is most of the spell library.
     loaded, rules_ok = {}, True
-    for system in ("mythras", "classic-fantasy"):
+    # Every shipped ruleset's skeleton plus our pieces; mythras-imperative first
+    # so CFI pieces linking into its skeleton find their targets.
+    for system in ("mythras-imperative", "cfi"):
         a2 = _A()
-        a2.dir, a2.system = None, system
+        a2.dir, a2.system, a2.ruleset = None, system, system
         ok, payload = _quiet(cmd_load_rules, a2)
         rules_ok = rules_ok and ok
         loaded[system] = (payload or {}).get("rules_loaded", "?") if ok else "failed"
@@ -5071,27 +5075,29 @@ def _piece_system(meta):
     """
     explicit = meta.get("system")
     if explicit:
-        return str(explicit).strip().lower()
+        return ri.canonical_ruleset(str(explicit))
     rid = str(meta.get("id", ""))
     if rid.startswith("cfi/") or "/cfi/" in rid:
-        return "classic-fantasy"
+        return "cfi"
     facets = meta.get("facets") or {}
     sources = facets.get("source") or [] if isinstance(facets, dict) else []
     if any("classic-fantasy" in str(x).lower() for x in sources):
-        return "classic-fantasy"
+        return "cfi"
     if "classic fantasy" in str(meta.get("source", "")).lower():
-        return "classic-fantasy"
-    return "mythras"
+        return "cfi"
+    return ri.DEFAULT_RULESET
 
 
 def cmd_load_rules(args):
-    """Walk <dir>/*.md (frontmatter + body) and (re)build the rules graph for ONE
-    system. Idempotent per-system: clears only this system's myth-rule pieces,
-    their tags, and their links, then reloads. Shared facets are reused, never
-    deleted (the other system may still tag them). Rules are GLOBAL (no campaign).
+    """(Re)build the curated graph for ONE ruleset: its skeleton entries (shipped
+    rulesets only) plus our own pieces in <dir>/*.md that belong to it.
+    Idempotent per ruleset: clears only that ruleset's myth-rule pieces, their
+    tags, and their links, then reloads. Shared facets are reused, never deleted.
+    Rules are GLOBAL (no campaign). The books themselves are not here -- they
+    are in the rules index (search-rules); this graph is the map and our powers.
     """
     import campaign_io
-    system = (args.system or "mythras").strip().lower()
+    system = ri.canonical_ruleset(getattr(args, "ruleset", None) or args.system)
     if args.dir:
         rules_dir = args.dir if os.path.isabs(args.dir) else os.path.join(_SKILL_DIR, args.dir)
     else:
@@ -5100,6 +5106,12 @@ def cmd_load_rules(args):
         fail(f"No rules directory: {rules_dir}")
 
     pieces = []
+    try:
+        rs = ri.load_ruleset(system)
+    except ri.RulesetError as exc:
+        fail(str(exc))
+    if rs["origin"] == "shipped" and rs.get("skeleton") == system:
+        pieces += ri.skeleton_pieces(system)
     for root, _dirs, files in os.walk(rules_dir):
         for fn in sorted(files):
             if not fn.endswith(".md"):
@@ -5113,13 +5125,27 @@ def cmd_load_rules(args):
             pieces.append(meta)
 
     if not pieces:
-        fail(f"No rule files with frontmatter `id` and system '{system}' under {rules_dir}")
+        fail(f"No skeleton and no rule files for ruleset '{system}' under {rules_dir}")
 
     with get_driver() as driver:
-        # Clear ONLY this system's graph. Delete tags/links that touch a rule of
-        # this system, then the rule entities. Leave facets (shared) in place.
-        # Also clear legacy untagged rules (pre-system-scoping migration) when
-        # reloading the default "mythras" system so the first tagged load succeeds.
+        # Migration: v1.2 and earlier tagged pieces "mythras" / "classic-fantasy",
+        # and older saves left them untagged. Those pieces are retired (their ids
+        # answer through rulesets/retired-aliases.json), so clear them on any load.
+        for legacy in ("mythras", "classic-fantasy"):
+            for role in ("rule", "linked"):
+                _write(driver, f'''
+                    match $r isa myth-rule, has myth-rule-system "{legacy}";
+                          $rel isa myth-rule-link, links ({role}: $r);
+                    delete $rel;''')
+            _write(driver, f'''
+                match $r isa myth-rule, has myth-rule-system "{legacy}";
+                      $rel isa myth-rule-tagged, links (rule: $r);
+                delete $rel;''')
+            _write(driver, f'''
+                match $r isa myth-rule, has myth-rule-system "{legacy}";
+                delete $r;''')
+        # Clear ONLY this ruleset's graph. Delete tags/links that touch a rule of
+        # this ruleset, then the rule entities. Leave facets (shared) in place.
         _write(driver, f'''
             match $r isa myth-rule, has myth-rule-system "{escape_string(system)}";
                   $rel isa myth-rule-tagged, links (rule: $r);
@@ -5140,7 +5166,7 @@ def cmd_load_rules(args):
         _write(driver, f'''
             match $r isa myth-rule, has myth-rule-system "{escape_string(system)}";
             delete $r;''')
-        if system == "mythras":
+        if True:
             # Migration: remove legacy rules that have no myth-rule-system attribute.
             _write(driver, '''
                 match $r isa myth-rule; not { $r has myth-rule-system $s; };
@@ -5204,7 +5230,7 @@ def cmd_load_rules(args):
                         insert (rule: $r, linked: $t) isa myth-rule-link;''')
                     link_count += 1
 
-    out({"success": True, "system": system,
+    out({"success": True, "system": system, "ruleset": system,
          "rules_loaded": len(pieces), "links_loaded": link_count})
 
 
@@ -5242,12 +5268,38 @@ def cmd_list_rules(args):
          "rules": sorted(rows, key=lambda r: (r["domain"], r["topic"], r["title"]))})
 
 
+_RETIRED = None
+
+
+def _retired_alias(rule_id):
+    """Where a retired curated rule id now lives. Sheets, the spell registry
+    and old journals still cite the v1.2 ids; they must keep resolving."""
+    global _RETIRED
+    if _RETIRED is None:
+        p = os.path.join(ri.SHIPPED_RULESETS, "retired-aliases.json")
+        _RETIRED = json.load(open(p)).get("aliases", {}) if os.path.isfile(p) else {}
+    return _RETIRED.get(rule_id)
+
+
 def cmd_get_rule(args):
-    """One rule piece in full; with --linked, append its linked neighbours."""
+    """One rule piece in full; with --linked, append its linked neighbours.
+    A retired id answers with the SRD passage that replaced it."""
+    alias = _retired_alias(args.id)
+    if alias and alias.get("rule"):
+        args.id = alias["rule"]
+    elif alias:
+        p = _rules_call(ri.get_passage, alias["id"], alias["ruleset"])
+        out({"success": True, "retired": True,
+             "note": f"'{args.id}' was retired in v1.3.0; this is the {alias['ruleset']} "
+                     f"passage that replaced it. Use search-rules for more.",
+             "rule": {"id": args.id, "see": p["id"], "ruleset": alias["ruleset"],
+                      "name": p["citation"], "content": p["text"]}})
+        return
     with get_driver() as driver:
         r = _get_entity(driver, "myth-rule", args.id, RULE_ATTRS)
         if not r:
-            fail(f"No rule '{args.id}'")
+            fail(f"No rule '{args.id}'. Rules are in the books now: try "
+                 f"search-rules \"{args.id.rsplit('/', 1)[-1].replace('-', ' ')}\"")
         facets = {}
         for f in _rule_facets(driver, args.id):
             facets.setdefault(f["dim"], []).append(f["value"])
@@ -5412,6 +5464,20 @@ def _rules_ruleset(args):
     return ri.DEFAULT_RULESET, "default"
 
 
+def _campaign_ruleset_arg(args):
+    """--ruleset (or the old --system) on a campaign command, checked against
+    the installed rulesets; None when neither was given."""
+    given = getattr(args, "ruleset", None) or getattr(args, "system", None)
+    if not given:
+        return None
+    rid = ri.canonical_ruleset(given)
+    known = [r["id"] for r in ri.list_rulesets()]
+    if rid not in known:
+        fail(f"No ruleset '{rid}'. Known rulesets: {', '.join(known)}. "
+             "An owned ruleset appears once ingest-book has built it.")
+    return rid
+
+
 def _rules_call(fn, *a, **k):
     try:
         return fn(*a, **k)
@@ -5557,7 +5623,8 @@ def cmd_get_context(args):
                             "myth-session-number", "myth-time-index"])
         if not camp:
             fail(f"No campaign '{args.campaign}'")
-        camp.setdefault("myth-system", "mythras")
+        camp["myth-system"] = ri.canonical_ruleset(camp.get("myth-system"))
+        camp["ruleset"] = camp["myth-system"]
 
         def members(entity_type, extra=""):
             return _fetch(driver, f'''
@@ -5937,6 +6004,17 @@ def _resolve_aliases(args):
             fail("--%s and its alias were both given and they disagree: %r vs %r"
                  % (canonical, current, val))
         setattr(args, canonical, val)
+    # --system is the pre-1.3 name of --ruleset, and its values (mythras,
+    # classic-fantasy) are the old names of rulesets. Fold both onto one
+    # canonical ruleset id so every command sees the same thing.
+    if hasattr(args, "system") or hasattr(args, "ruleset"):
+        given = getattr(args, "ruleset", None) or getattr(args, "system", None)
+        if given:
+            canon = ri.canonical_ruleset(given)
+            if hasattr(args, "system"):
+                args.system = canon
+            if hasattr(args, "ruleset"):
+                args.ruleset = canon
 
 
 CAMPAIGN_LIST_QUERY = (
@@ -5975,9 +6053,9 @@ def build_parser():
     s.add_argument("--name", required=True)
     s.add_argument("--description")
     s.add_argument("--game-date")
-    s.add_argument("--system", default="mythras",
-                   choices=["mythras", "classic-fantasy"],
-                   help="ruleset for this campaign (default: mythras)")
+    s.add_argument("--ruleset", help="ruleset for this campaign: see list-rulesets "
+                                     "(default: mythras-imperative)")
+    s.add_argument("--system", help="old name for --ruleset (mythras, classic-fantasy)")
 
     s = sub.add_parser("get-campaign")
     s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
@@ -5994,7 +6072,8 @@ def build_parser():
     s.add_argument("--name")
     s.add_argument("--description", help="the premise; get-context loads this every session")
     s.add_argument("--narrative", help="long-form notes (stored as content)")
-    s.add_argument("--system", choices=["mythras", "classic-fantasy"])
+    s.add_argument("--ruleset", help="the campaign's ruleset: see list-rulesets")
+    s.add_argument("--system", help="old name for --ruleset (mythras, classic-fantasy)")
     s.add_argument("--game-date", help="prose date shown at the top of the save")
     s.add_argument("--session-number", type=int)
     s.add_argument("--session", type=int, dest="session",
@@ -6698,17 +6777,16 @@ def build_parser():
 
     # --- Rules graph (global, faceted) ---
     s = sub.add_parser("load-rules",
-                       help="(Re)build the rules graph for one system from <dir>/*.md")
+                       help="(Re)build the curated graph (skeleton + our powers) for one ruleset")
     s.add_argument("--dir", help="rules directory (default: skill's rules/)")
-    s.add_argument("--system", default="mythras",
-                   choices=["mythras", "classic-fantasy"],
-                   help="only load/replace pieces of this ruleset (default: mythras)")
+    s.add_argument("--ruleset", help="the ruleset to load (default: mythras-imperative)")
+    s.add_argument("--system", help="old name for --ruleset")
 
     s = sub.add_parser("list-rules",
                        help="Lean rule index (id/title/domain/topic); the orientation TOC")
     s.add_argument("--category")
-    s.add_argument("--system", choices=["mythras", "classic-fantasy"],
-                   help="restrict to one ruleset (default: all)")
+    s.add_argument("--ruleset", help="restrict to one ruleset (default: all)")
+    s.add_argument("--system", help="old name for --ruleset")
     s.add_argument("--facets", action="store_true",
                    help="include each piece's facet tags (heavier output)")
     s.add_argument("--dim", help="filter by facet dimension (with --value)")
@@ -6727,8 +6805,8 @@ def build_parser():
                        help="Live faceted fetch: --facet dim=value (repeatable)")
     s.add_argument("--facet", action="append",
                    help="dim=value; repeat to AND/rank across facets")
-    s.add_argument("--system", choices=["mythras", "classic-fantasy"],
-                   help="restrict to one ruleset (default: all)")
+    s.add_argument("--ruleset", help="restrict to one ruleset (default: all)")
+    s.add_argument("--system", help="old name for --ruleset")
     s.add_argument("--linked", action="store_true",
                    help="append one hop of myth-rule-link neighbours")
     s.add_argument("--limit", type=int, default=0,

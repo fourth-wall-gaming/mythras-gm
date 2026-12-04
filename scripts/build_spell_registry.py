@@ -52,14 +52,18 @@ for f in glob.glob(GM + 'rules/magic/powers/*.md'):
     if rid and ttl:
         POWER_RULES[rid.group(1)] = ttl.group(1)
 
-RULE_OF = {}          # spell title -> rule id in the graph
-for f in glob.glob(GM + 'rules/magic/**/spell-*.md', recursive=True):
-    t = open(f, encoding='utf-8').read()
-    title = re.search(r'^title: "(.+)"$', t, re.M)
-    rid   = re.search(r'^id: "(.+)"$', t, re.M)
-    if title and rid:
-        RULE_OF[title.group(1)] = rid.group(1)
-OURS = {t for t in RULE_OF if t not in CFI and t not in MI}
+RULE_OF = {}          # spell title -> rule id get-rule answers to
+# The per-spell rule files were retired in v1.3.0 (the SRDs are in the rules
+# index now); their ids still answer through rulesets/retired-aliases.json, so
+# that is where a spell's rule id comes from. CFI wins where both books name it.
+def _slug(s):
+    return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')
+_aliases = json.load(open(GM + 'rulesets/retired-aliases.json'))['aliases']
+for names, prefix in ((MI, 'magic/spell-'), (CFI, 'magic/cfi/spell-')):
+    for n in names:
+        if prefix + _slug(n) in _aliases:
+            RULE_OF[n] = prefix + _slug(n)
+OURS = set()
 
 # Names on sheets that are the same spell under another label. Checked against
 # the vendored text, one at a time -- not guessed from the shape of the word.

@@ -7,8 +7,9 @@ topic: "powers"
 kind: "procedure"
 summary: "Core power: the wild-elf answer to the binding school. See the bound, speak to them, ward a doorway, and take a spirit off a person."
 facets: {"phase": ["casting"], "kind": ["procedure"], "magic-system": ["powers", "woodland"], "licence": ["ours"], "stat": ["power-points"]}
-links: ["magic/powers/how-powers-work-here", "magic/powers/the-binding", "magic/powers/spirit-walk", "magic/powers/spirits-and-demons", "magic/superpowers", "magic/binding-school"]
+links: ["magic/powers/how-powers-work-here", "magic/powers/the-binding", "magic/powers/spirit-walk", "magic/powers/spirits-and-demons", "skeleton/mythras-imperative/superpowers"]
 licence: "ours"
+system: "cfi"
 ---
 
 **Core power.** Taught nowhere, sold nowhere, and passed hand to hand. Gardwen

@@ -7,31 +7,34 @@ topic: "casting"
 kind: "procedure"
 summary: "Purewater runs on Classic Fantasy Imperative magic, not Mythras Imperative magic. The two are in the graph together and they disagree."
 facets: {"phase": ["casting"], "kind": ["procedure"], "action": ["cast"], "magic-system": ["cleric", "mage", "magic"], "licence": ["ours"]}
-links: ["magic/casting", "magic/cfi/casting-cost", "magic/cfi/magnitude-and-intensity", "magic/spell-list", "magic/cfi/spell-list"]
+links: ["skeleton/mythras-imperative/magic", "skeleton/cfi/spellcasting", "skeleton/mythras-imperative/spell-descriptions", "skeleton/cfi/spell-traits-and-descriptions"]
 licence: "ours"
+system: "cfi"
 ---
 
-**Read this before ruling on any casting.** Both books are loaded and they do not
-agree, so landing on the wrong one produces a ruling that reads exactly like a
-correct one.
+**Read this before ruling on any casting.** The two books do not agree, so
+landing on the wrong one produces a ruling that reads exactly like a correct
+one. Since v1.3.0 every campaign names a ruleset and `search-rules` searches
+only that one; Purewater's is `cfi`. The table is still worth having when a
+note or an old sheet was written against the other book.
 
-| | Mythras Imperative (`magic/casting`) | Classic Fantasy Imperative (`magic/cfi/*`) |
+| | Mythras Imperative (ruleset `mythras-imperative`) | Classic Fantasy Imperative (ruleset `cfi`) |
 |---|---|---|
 | casting skill | Magic (POW+CHA) | **Channel (INT+CHA)** for divine, **Arcane Casting (INT+POW)** for arcane |
 | intensity | every spell is Intensity 1 | **1 to skill/10**, chosen at casting; Magnitude is always the maximum |
 | cost | 0 / 1 / 1 / 1d3 by success level | **per the spell's own Cost line**, halved on a critical, nothing on a failure |
 | failure | 1 MP spent | **no MP spent** — or force it, paying in full and losing the spell from memory |
 | fumble | 1d3 MP | **half cost, and the spell is expunged** |
-| spell list | twenty-four (`magic/spell-list`) | a hundred and forty-three (`magic/cfi/spell-list`) |
+| spell list | twenty-four (`search-rules --ruleset mythras-imperative`) | a hundred and forty-three (`search-rules --ruleset cfi`) |
 
 **Classic Fantasy Imperative governs.** The Mythras Imperative magic rules are
 kept because the rest of Mythras Imperative — combat, skills, the game system —
-is the chassis underneath, and because the Veilwrack campaign in this same graph
+is the chassis underneath, and because the Veilwrack campaign on this engine
 does use them.
 
 Where both books name the same spell — Light, Sleep, Calm, Chill, Darkness,
 Heal, Knock — **they are not the same spell**, and the one in play is the one
-under `magic/cfi/`.
+in the `cfi` ruleset.
 
 ## Piety is Devotion
 
