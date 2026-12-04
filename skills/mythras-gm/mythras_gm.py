@@ -81,6 +81,7 @@ import world_tools as wt
 import adventure_tools as at
 import template_tools as tt
 import storyline_tools as st
+import rules_index as ri
 from score_tools import deep_merge, validate_score
 
 try:
@@ -5373,6 +5374,86 @@ def cmd_query_rules(args):
          "count": len(results), "rules": results, "linked": linked})
 
 
+# ---------------------------------------------------------------------------
+# The rules index -- full text of every book in a ruleset, searched by keyword
+# and by meaning, always within ONE ruleset. See rules_index.py; the curated
+# graph above holds the skeleton and our own powers, this holds the books.
+# ---------------------------------------------------------------------------
+
+def _campaign_ruleset():
+    """The active campaign's declared ruleset, or None when there is no single
+    campaign to ask (or no database). Never fails: rules lookups must work
+    without a game in progress."""
+    try:
+        cid = os.getenv("MYTHRAS_CAMPAIGN") or DEFAULT_CAMPAIGN
+        with get_driver() as driver:
+            if not cid:
+                rows = _fetch(driver, 'match $c isa myth-campaign, has id $i; fetch { "id": $i };')
+                if len(rows) != 1:
+                    return None
+                cid = rows[0]["id"]
+            rows = _fetch(driver, f'''match $c isa myth-campaign, has id "{escape_string(cid)}",
+                                        has myth-system $s; fetch {{ "s": $s }};''')
+        return rows[0]["s"] if rows else None
+    except SystemExit:
+        return None
+    except Exception:
+        return None
+
+
+def _rules_ruleset(args):
+    """(ruleset id, where it came from): --ruleset, else the campaign's, else
+    the shipped default."""
+    if getattr(args, "ruleset", None):
+        return ri.canonical_ruleset(args.ruleset), "flag"
+    camp = _campaign_ruleset()
+    if camp:
+        return ri.canonical_ruleset(camp), "campaign"
+    return ri.DEFAULT_RULESET, "default"
+
+
+def _rules_call(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except (ri.RulesetError, ri.RulesHomeError, ri.IndexMissing, ri.IndexLocked) as exc:
+        fail(str(exc))
+
+
+def cmd_list_rulesets(args):
+    rows = []
+    for rs in _rules_call(ri.list_rulesets):
+        state, why = _rules_call(ri.index_state, rs["id"])
+        m = ri._manifest(rs["id"]) or {}
+        rows.append({"id": rs["id"], "title": rs.get("title"), "licence": rs.get("licence"),
+                     "origin": rs["origin"], "skeleton": rs.get("skeleton"),
+                     "books": [b["id"] for b in rs["books"]],
+                     "index": {"state": state, "why": why, "chunks": m.get("chunks"),
+                               "built_at": m.get("built_at")}})
+    out({"success": True, "rules_home": ri.rules_home(), "rulesets": rows})
+
+
+def cmd_build_index(args):
+    rid = ri.canonical_ruleset(args.ruleset)
+    m = _rules_call(ri.build_index, rid, rebuild=bool(getattr(args, "rebuild", False)))
+    out({"success": True, "ruleset": rid, "index": ri.index_dir(rid), "manifest": m})
+
+
+def cmd_search_rules(args):
+    query = " ".join((args.terms or []) + ([args.query] if args.query else [])).strip()
+    if not query:
+        fail("search-rules needs a query: search-rules \"can I add DEX to sling damage\"")
+    rid, source = _rules_ruleset(args)
+    hits = _rules_call(ri.search, query, rid, limit=args.limit or 5, book=args.book)
+    out({"success": True, "ruleset": rid, "ruleset_from": source, "query": query,
+         "count": len(hits), "results": hits})
+
+
+def cmd_get_passage(args):
+    rid, source = _rules_ruleset(args)
+    p = _rules_call(ri.get_passage, args.id, rid)
+    out({"success": True, "ruleset": rid, "ruleset_from": source, "passage": p})
+
+
 # Pacing. A game that has stopped rolling dice has usually stopped being a game,
 # and the drift is gradual enough that no written rule catches it: one scene in a
 # room is fine, the second is justified by the first, the third is a
@@ -6646,6 +6727,29 @@ def build_parser():
                    help="any (default): rules matching at least one facet, "
                         "ranked by how many they hit. all: only rules "
                         "carrying every facet asked for")
+
+    # --- Rules index (full text, per ruleset) ---
+    s = sub.add_parser("list-rulesets",
+                       help="Shipped and owned rulesets, their books, and index state")
+
+    s = sub.add_parser("build-index",
+                       help="Build or refresh one ruleset's search index")
+    s.add_argument("--ruleset", required=True)
+    s.add_argument("--rebuild", action="store_true",
+                   help="rebuild even if the index is current")
+
+    s = sub.add_parser("search-rules",
+                       help="Search a ruleset's full text by keyword and meaning; "
+                            "cited snippets (default: the campaign's ruleset)")
+    s.add_argument("terms", nargs="*", help="the question, in plain words")
+    s.add_argument("--query", help="the question (alternative to positional words)")
+    s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
+    s.add_argument("--limit", type=int, default=5)
+    s.add_argument("--book", help="only this book id within the ruleset")
+
+    s = sub.add_parser("get-passage", help="Full text of one search result, with its citation")
+    s.add_argument("--id", required=True)
+    s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
 
     s = sub.add_parser("get-log")
     s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
