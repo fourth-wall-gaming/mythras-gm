@@ -1,0 +1,9 @@
+# Mythras Imperative -- shipped, ORC licensed (vendor/mythras-srd).
+id: mythras-imperative
+title: Mythras Imperative
+licence: orc
+skeleton: mythras-imperative
+books:
+  - id: mythras-srd
+    title: Mythras Imperative SRD
+    source: vendor/mythras-srd/rules-en
