@@ -47,8 +47,9 @@ rulesets: Gardwen is a cleric in CFI and a druid in CF.
 
 ## Non-goals
 
-- Rewriting or re-faceting the curated TypeDB graph. It stays as it is, and its
-  entries are also put into the new index (see below).
+- Storing anything derived from an owned book other than its extracted text and its
+  index, both local. No skeleton, summary or curated entry is ever written from an
+  owned book. That rule is Gully's.
 - OCR of scanned books. Owned PDFs are assumed to have a text layer.
 - Writing Gardwen's CF sheet. The mechanism is in scope; the content comes later.
 - Rules for games outside the Mythras family.
@@ -123,6 +124,7 @@ books:
 id: cf
 title: Classic Fantasy
 licence: owned
+skeleton: cfi          # owned rulesets borrow the nearest ORC skeleton
 books:
   - id: classic-fantasy
     title: Classic Fantasy (Design Mechanism)
@@ -200,13 +202,76 @@ full heading path kept as context, for example *Combat › Special Effects › B
 - `text`
 - `rule_id`, for curated entries only.
 
-**Curated entries are indexed too.** The curated entries from
-`skills/mythras-gm/rules/*.md` for the matching system go into the ruleset's index as
-`kind: curated`, with `rule_id` set to their graph id. Searching therefore finds the
-curated entry as well as its source, and `get-rule` still gives the facets and links.
+**Curated entries are indexed too.** The curated entries that survive (see The
+skeleton) go into their ruleset's index as `kind: curated`, with `rule_id` set to
+their graph id. Owned rulesets get none.
 
-Owned rulesets get no curated entries: the curated graph is written against the SRDs.
-**(My call.)**
+### The skeleton
+
+**Decided by Gully.** The GM needs a bare-bones map of the system and where to look
+for more. Skeletons are derived **only from ORC-licensed rules**.
+
+**Files.** There are two, both shipped and written by hand from the vendored SRDs:
+`skills/mythras-gm/rulesets/mythras-imperative.skeleton.md` and
+`skills/mythras-gm/rulesets/cfi.skeleton.md`. Each has 30–40 entries and comes to
+about a page and a half.
+
+**Each entry** has a name and one or two lines on what the rule is. It also has:
+- `engine:`, naming the CLI command that already resolves it, or `none`;
+- `more:`, a list of **topics**.
+- facet tags.
+
+```
+## Classes & ranks
+A class sets starting abilities; each Rank unlocks a list of class abilities, one
+free pick at creation, plus HP, Luck and AP at Rank 2.
+engine: none, so read the sheet and look the ability up
+more: class abilities by rank -> cfi-srd/0003-classes ; ranks and advancement -> cfi-srd/0001-characters/...
+facets: kind=character, phase=creation
+```
+
+**Topics resolve two ways.** In the skeleton's own ruleset, each topic is pinned to an
+SRD chunk id. Every pin is checked by a test. In a ruleset that borrows the skeleton
+(`skeleton:` in its YAML), the topic text runs as `search-rules` against that
+ruleset's own index instead. So a CF game asking about "druid class abilities rank 1"
+finds the druid in the user's book, and nothing about the druid is ever stored.
+
+**Where the skeleton is silent.** Each skeleton ends with one entry, worded in ORC
+terms, saying the active ruleset may add magic systems, classes and other rules the
+skeleton doesn't list, and that the GM searches before ruling.
+
+**Loading.** The skeleton loads once per session. A new `get-skeleton [--ruleset]`
+command prints it, for the active campaign's ruleset by default, with topics already
+resolved to ids or to search hints. `/mythras-gm:play` and `SKILL.md` call it at
+session start.
+
+**The old curated graph.**
+- The 113 hand-written Mythras entries are retired. Their facets move onto skeleton
+  entries, and `query-rules` keeps working on the skeleton.
+- The 160 generated CFI magic entries are retired too. The full SRD index supersedes
+  them.
+- The 9 powers under `rules/magic/powers` stay as curated entries, marked as ours, and
+  so does any house rule.
+
+### Gully's books (for testing `ingest-book`)
+
+They live in `~/Library/Mobile Documents/com~apple~CloudDocs/Documents/Personal/games/mythras/rules/`.
+The key ones are encrypted, but they open with an empty password and allow text
+extraction (permission flags 2868), so decrypt with `""`. The extractor needs
+`cryptography`.
+
+| Book | File | Pages | Bookmarks |
+|---|---|---|---|
+| Mythras core (Rev 2) | `TDM110_Mythras_Interactive_Revision_2.pdf` | 306 | 36 |
+| Classic Fantasy | `Classic_Fantasy_-_TDM500.pdf` | 338 | 15 |
+| Expert Set | `Classic_Fantasy_Expert_Set_-_TDM501.pdf` | 36 | none |
+| Mythras Companion | `TDM111_Mythras_Companion.pdf` | 58 | 7 |
+| CF Unearthed Companion | `tdm510_classic_fantasy_unearthed_companion_191124.pdf` | 336 | 16 |
+
+Leave out RQ6, the older Interactive edition, `CF_COPY.pdf`, and the Imperative PDFs
+that duplicate the SRDs. Bookmarks give chapter structure where they exist. Owned
+books are tested by hand only: no test in the repo may read them, and the CI suite
+uses a small PDF it generates itself.
 
 ### Search
 
