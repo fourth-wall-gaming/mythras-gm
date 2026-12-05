@@ -7,8 +7,9 @@ topic: "powers"
 kind: "procedure"
 summary: "Spirit statistics by rank (Wanting, Named, Crowned, the unquiet dead); the table for what answers an untrained binder's open channel; a seat's Intensity; and what breaks a seat or an anchor (Unseat, Exorcism, a powerful Dispel Magic, Draw Forth)."
 facets: {"phase": ["casting"], "kind": ["procedure"], "magic-system": ["powers", "demonology", "woodland", "cleric"], "licence": ["ours"], "stat": ["willpower", "power-points"]}
-links: ["magic/powers/the-binding", "magic/powers/the-wild-line", "magic/powers/spirit-walk", "magic/cfi/spell-exorcism", "magic/cfi/spell-dispel-magic", "magic/cfi/spell-spiritshield", "magic/scrolls"]
+links: ["magic/powers/the-binding", "magic/powers/the-wild-line", "magic/powers/spirit-walk", "skeleton/cfi/spell-traits-and-descriptions", "magic/scrolls"]
 licence: "ours"
+system: "cfi"
 ---
 
 The binding and the Wild Line act on spirits. This page says what a spirit

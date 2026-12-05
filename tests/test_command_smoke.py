@@ -536,7 +536,8 @@ def rules(world):
         "skills" / "mythras-gm" / "rules"
     if not rules_dir.is_dir():
         pytest.skip(f"no rules directory at {rules_dir}")
-    run("load-rules", dir=str(rules_dir), system="mythras")
+    run("load-rules", dir=str(rules_dir), ruleset="cfi")
+    run("load-rules", dir=str(rules_dir), ruleset="mythras-imperative")
     return rules_dir
 
 
@@ -581,11 +582,12 @@ def a_real_facet():
 
 def test_list_rules_and_facets_and_query(rules, world):
     assert run("list-rules", system="mythras")
+    assert run("list-rules", ruleset="cfi")["count"] > 0
     assert run("list-facets")
     facet = a_real_facet()
     if facet is None:
         pytest.skip("no facets in the loaded rules graph")
-    assert run("query-rules", facet=facet, system="mythras", limit=5)
+    assert run("query-rules", facet=facet, ruleset="mythras-imperative", limit=5)
 
 
 def test_query_rules_rejects_a_facet_that_is_not_dim_equals_value(rules, world):

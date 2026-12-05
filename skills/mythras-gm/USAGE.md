@@ -25,7 +25,8 @@ absolutely; see **CLI** in `SKILL.md` for the fallback.
    <lore-id>`; never show the player entries with visibility `gm`.
 3. **Do not preload the rules.** The CLI resolves every roll deterministically,
    so the rules prose is rarely needed. When a beat needs a rule the engine
-   doesn't fully encode, fetch only the relevant pieces from the rules graph:
+   doesn't fully encode, search the campaign's ruleset (`get-skeleton` once,
+   then `search-rules` / `get-passage`; see **Rules** below) or the curated graph:
    - `list-rules` — the lean index (id/title/domain/topic/kind) for orientation;
      add `--facets` for the tag lists (heavier) or `--category <domain>` to narrow.
    - `query-rules --facet dim=value [--facet ...] [--match any|all] [--linked]`
@@ -68,37 +69,81 @@ absolutely; see **CLI** in `SKILL.md` for the fallback.
    visibility `gm`.
 6. Recap the situation to the player in 2-4 sentences, then play.
 
-## Rules Graph (faceted, load-on-demand)
+## Rules: rulesets, the skeleton, and the index
 
-The universal Mythras rules are sliced into ~100 small pieces under
-`rules/<domain>/<slug>.md` (full SRD coverage: character, skill, system,
-combat, magic incl. per-spell/per-power, vehicle, creature), ingested into
-TypeDB by `load-rules` (run automatically on session start; idempotent). Each
-piece is tagged with facets so you can fetch exactly what a situation needs
-instead of loading whole files.
+**Every campaign names a ruleset**, and every rules lookup is scoped to it.
 
-**Facet dimensions (controlled vocabulary):**
+| Ruleset | Books | Where it comes from |
+|---|---|---|
+| `mythras-imperative` | the Mythras Imperative SRD | shipped (ORC, `vendor/mythras-srd`); the default |
+| `cfi` | the Classic Fantasy Imperative SRD | shipped (ORC, `vendor/cfi-srd`); Purewater's |
+| `mythras`, `cf`, ... | the owner's own PDFs | built locally by `ingest-book`; never shipped |
 
-| Dim | Example values |
-|---|---|
-| `phase` | chargen, skill-check, opposed, combat-round, attack, defense, damage, wound, recovery, casting, movement, hazard, downtime |
-| `action` | attack, parry, evade, charge, cast, move, outmaneuver, aim, use-luck, ... |
-| `effect` | impale, bleed, bash, trip, stun-location, sunder, disarm, ... |
-| `weapon` | melee, ranged, thrown, impaling, cutting, bludgeoning, two-handed, shield, natural, size-s/m/l |
-| `trigger` | attacker-critical, defender-critical, opponent-fumble, differential |
-| `body` | head, chest, abdomen, arm, leg, wing, avian |
-| `severity` | minor, serious, major, blood-loss |
-| `condition` | prone, flying, falling, charging, knockback, surprised, darkness, fatigued, turbulence, dead-air, ... |
-| `magic-system` | magic, superpowers, windworking |
-| `stat` | STR, CON, ..., action-points, damage-modifier, hit-points, ... |
-| `kind` | procedure, table, modifier, special-effect, condition, reference-list, formula |
+Set it with `create-campaign --ruleset cfi` or `update-campaign --ruleset cfi`
+(`--system mythras|classic-fantasy` still works and maps onto these), and carry
+it in a package as `ruleset: "cfi"` in `campaign.yaml`. `get-campaign` shows it.
 
-Compose the live situation into facets, e.g. an impaling wingspear into a
-flying foe's wing:
-`query-rules --facet effect=impale --facet condition=flying --facet body=avian --linked`
-returns the impale piece, the avian hit-location/aerial pieces, and (via
-`--linked`) wound-levels. Editing a `rules/*.md` file then re-running
-`load-rules` rebuilds the graph.
+**Three layers, smallest first:**
+
+1. **The skeleton** -- `get-skeleton`. Load once at session start. About thirty
+   entries: each part of the rules in a line or two, the engine command that
+   already resolves it, and where the detail lives. Skeletons are written by hand
+   from the ORC SRDs only (`rulesets/<id>.skeleton.md`); an owned ruleset names
+   the one it borrows (`skeleton: cfi`), and its pointers become searches of the
+   owner's books, so nothing derived from an owned book is ever stored.
+2. **The index** -- the full text of every book in the ruleset, one chunk per
+   section, searched by keyword (BM25) and meaning (a small local model) at once:
+   - `search-rules "can I add DEX to sling damage"` -- five cited snippets.
+   - `get-passage --id <id>` -- the whole section.
+   - `list-rulesets` / `build-index --ruleset <id> [--rebuild]` -- state and
+     upkeep. A shipped index builds itself on first search (about a minute, and
+     a one-time ~200 MB model download); a stale one rebuilds itself.
+3. **The curated graph** -- skeleton entries and our own pieces
+   (`rules/magic/powers/*`, house rules), faceted in TypeDB:
+   `query-rules --facet effect=impale --facet condition=flying`,
+   `get-rule --id magic/powers/berserk`, `list-facets`, `list-rules --ruleset cfi`.
+   `load-rules --ruleset <id>` rebuilds it (init-db does both shipped rulesets).
+
+The hand-written Mythras pieces and generated CFI magic pieces of v1.2 were
+retired in v1.3.0; their ids (`magic/cfi/spell-fireball`,
+`magic/power-life-support`, ...) still answer through `get-rule`, with the SRD
+passage that replaced them (`rulesets/retired-aliases.json`).
+
+**Facet dimensions:** `phase action effect weapon trigger body severity
+condition magic-system stat kind`; `list-facets` gives the values. A misspelt
+dim or value is an error that names the valid ones.
+
+### Owned books: the ingestion protocol
+
+If you own the full rules -- Mythras, Classic Fantasy, a companion -- you can
+index them on your own machine. The text never leaves it: the extracted pages
+and the index live under the **rules home** (`~/.claude/mythras-gm/rules/`, or
+`$MYTHRAS_RULES_HOME`), and building is refused anywhere inside the plugin or a
+git work tree.
+
+```bash
+uv sync --project $GM --extra ingest           # once: pypdf, cryptography
+gm ingest-book --pdf "~/Books/Classic_Fantasy.pdf" --book-id classic-fantasy \
+   --title "Classic Fantasy" --ruleset cf --skeleton cfi --check   # look first
+gm ingest-book --pdf ... --book-id classic-fantasy --title "Classic Fantasy" \
+   --ruleset cf --skeleton cfi                  # extract, add to the ruleset, build
+gm ingest-book --pdf "~/Books/Mythras.pdf" --book-id mythras-core \
+   --title "Mythras" --ruleset cf               # a second book in the same ruleset
+gm update-campaign --ruleset cf                 # play with it
+```
+
+`--check` prints the section tree and chunk counts and writes no index: read it
+to see the headings came out right before you build. Results from an owned book
+cite the page. A campaign package that names a ruleset this machine has not
+built still imports, with a warning, and rules search says how to build it.
+
+### A sheet per ruleset
+
+The same person can differ by ruleset -- Gardwen is a cleric in `cfi` and a
+druid in `cf`. Put the second sheet beside the first as
+`characters/pcs/gardwen.cf.json` (a complete sheet, same id). Import loads the
+sheet matching the campaign's ruleset, and export writes it back to the file it
+came from. Only characters who actually differ need a second sheet.
 
 ## GM Operating Rules
 
@@ -401,49 +446,38 @@ plumbing is complete; this section covers the GM-facing workflow.
 
 ### System Setup (one-time per campaign)
 
-1. Create the campaign with the CFI system flag:
+1. Create the campaign with the CFI ruleset:
    ```bash
-   create-campaign --name "Dungeon of the Iron God" --system classic-fantasy
+   create-campaign --name "Dungeon of the Iron God" --ruleset cfi
    ```
-2. Load the CFI rules graph (idempotent; safe to re-run):
+2. Build the CFI index (idempotent; the first search does it anyway):
    ```bash
-   load-rules --system classic-fantasy
+   build-index --ruleset cfi    # optional: the first search builds it
    ```
-   There is **one** rules tree. `rules/` holds both systems and `load-rules`
-   selects between them, so the CFI pieces never pollute standard Mythras
-   queries. A piece is CFI if its frontmatter says `system: classic-fantasy`,
-   or -- as everything on disk does today -- if its id carries a `cfi/` segment
-   or its `source` names the Classic Fantasy Imperative SRD. That is 160 spell
-   and casting pieces; `load-rules` with no `--system` loads the 111 Mythras
-   pieces.
-
-   **What is NOT in the graph.** The CFI import was scoped by the licence
-   decision recorded in `vendor/README.md`: **CFI is the base for spells,
-   Mythras Powers for everything else.** So there are no CFI classes, races,
-   alignment, oaths, rank tables or creature stat blocks as rule pieces. Run a
-   CFI campaign on Mythras character rules plus the CFI spell library, or
-   import the missing chapters from `vendor/cfi-srd` first -- with the same
-   `licence: orc` and `source:` frontmatter every existing CFI piece carries.
-   ORC requires the attribution; a piece without it must not ship.
-3. During play, query CFI rules with `--system classic-fantasy`:
+   The whole CFI SRD is in the `cfi` index -- classes, races, alignment,
+   equipment, combat, magic, every spell, the monsters -- one chunk per
+   section, cited by chapter and section. `get-skeleton --ruleset cfi` is the
+   map of it.
+3. During play, query CFI rules with `--ruleset cfi`:
    ```bash
-   query-rules --system classic-fantasy --facet kind=class
-   list-rules   --system classic-fantasy --category magic
-   get-rule     --id magic/cfi/spell-fireball
+   search-rules "cleric rank 1 abilities"
+   get-skeleton
+   search-rules "fireball"
+   get-passage --id cfi-srd/0010-spells/spell-descriptions/fireball
    ```
 
 ### CFI Character Creation
 
 Walk the player through all eight steps conversationally, then persist once.
 When in doubt about a specific number (racial modifier, spell count, Rank
-threshold), query the rules graph rather than stating values from memory.
+threshold), `search-rules` rather than stating values from memory.
 
 **Step 1 — Concept and race.** Agree on race (Human, Dwarf, Elf, Gnome,
 Half-Elf, Half-Orc, or Halfling) and class (Cleric, Fighter, Magic-User,
 Rogue). Humans additionally choose a Culture (Barbarian, Civilized, or
 Nomadic). For the full racial dice ranges and averages:
 ```bash
-get-rule --id cfi/character/racial-characteristics-table
+search-rules "racial characteristics table"
 ```
 
 **Step 2 — Characteristics.** Use `--roll` for random generation or `--stats`
@@ -456,8 +490,8 @@ points, damage modifier, initiative bonus, hit points per location, magic
 points, movement, luck points). Humans gain +1 Luck Point. For the full
 derivation formulae:
 ```bash
-get-rule --id cfi/character/damage-modifier
-get-rule --id cfi/character/luck-points
+search-rules "damage modifier"
+search-rules "luck points"
 ```
 
 **Step 4–6 — Skills (race + class + bonus points).** CFI skill allocation is
@@ -472,8 +506,8 @@ three pools applied in sequence:
 Add all three pools to the characteristic-derived base values, then pass the
 final totals in `--skills`. For the class skill lists:
 ```bash
-get-rule --id cfi/class/cleric      # or fighter / magic-user / rogue
-query-rules --system classic-fantasy --facet kind=class
+search-rules "cleric class"   # or fighter / magic-user / rogue
+search-rules "class abilities by rank"
 ```
 
 **Step 7 — Rank.** A new character starts at Rank 0 unless they already meet
@@ -482,7 +516,7 @@ qualify for Rank 1 after applying all three skill pools. Rank determines class
 Abilities, HP/Luck/Action Point bonuses, and (for casters) spells in memory.
 For the full threshold table:
 ```bash
-get-rule --id cfi/class/rank-structure
+search-rules "rank structure"
 ```
 
 **Step 8 — Alignment, Oath, and Passions.** Each character has two Alignment
@@ -499,8 +533,8 @@ and the Oath as passions in `--passions`:
 ```
 For Alignment rules and Oath mechanics:
 ```bash
-get-rule --id cfi/alignment/alignment-system
-get-rule --id cfi/alignment/oaths
+search-rules "alignment system"
+search-rules "oaths"
 ```
 
 **Persisting class metadata (extras-json).** The `create-character` command
@@ -572,7 +606,7 @@ The keys `class`, `rank`, `rank_title`, `alignment_ethical`, and
 > `winged-quadruped`). Every CFI race (human, dwarf, elf, gnome, halfling,
 > half-orc, half-elf) is a `humanoid` for hit-location/body purposes — pass
 > `--species humanoid` and apply the race's characteristic modifiers yourself
-> via `--stats` (see `get-rule --id cfi/race/<name>`), recording the chosen
+> via `--stats` (see `search-rules "<race> special rules"`), recording the chosen
 > race in the sheet's `notes`/`extras`. The `import-characters` sheet above
 > sidesteps this by providing `stats` and `hit_locations` directly.
 
@@ -586,8 +620,8 @@ isn't lost between sessions.
 and the standard casting rules (time, cost, opposed resistance). They differ in
 how spells are learned and accessed. For the full casting procedures:
 ```bash
-query-rules --system classic-fantasy --facet magic-system=arcane
-query-rules --system classic-fantasy --facet magic-system=divine
+search-rules "learning new arcane spells"
+search-rules "learning new divine spells"
 ```
 
 **Arcane (Magic-Users).** Spells live in a personal spell book. The caster
@@ -597,7 +631,7 @@ their INT and Arcane Knowledge — see the Magic-User class write-up); on each
 new Rank they gain 3 additional spells for free. Extra spells require research
 (EXP rolls + study time) or copying from scrolls/books via Read Magic.
 ```bash
-get-rule --id cfi/magic/learning-arcane-spells
+search-rules "learning arcane spells"
 ```
 
 **Divine (Clerics).** Spells are granted through prayer. Clerics know ALL
@@ -605,7 +639,7 @@ spells of their current Rank or lower automatically upon reaching that Rank —
 no research, EXP rolls, or spell book. They cast via their Channel skill (and
 Devotion for sustained effects). Armor does NOT hinder divine casting.
 ```bash
-get-rule --id cfi/magic/learning-divine-spells
+search-rules "learning divine spells"
 ```
 
 **Spells in memory.** Both disciplines require memorization before casting.
@@ -615,7 +649,7 @@ each class's Rank Table (formula: INT/4 round down, plus a per-rank cumulative
 bonus). Casting does NOT expunge a spell from memory; it can be recast as long
 as MP remain.
 ```bash
-get-rule --id cfi/magic/memorizing-spells
+search-rules "memorizing spells"
 ```
 
 **Recording known spells.** CFI reuses the two existing Mythras magic slots:
@@ -640,16 +674,16 @@ disciplines so that combat-card and Roll20 read-back continue to work.
 **Looking up a spell in play.** Fetch one spell by ID or query by facet — do
 not load the full list into context:
 ```bash
-get-rule --id cfi/spell/cure-minor-wounds
-get-rule --id cfi/spell/magic-missile
-query-rules --system classic-fantasy --facet kind=spell --facet magic-system=divine
+search-rules "cure minor wounds"
+search-rules "magic missile"
+search-rules "cleric spell list"
 ```
 
 **Turn Undead (Cleric).** Opposed test: Channel vs. highest Willpower undead
 in area. Usable once per Short Rest at Rank 1. Use `roll-opposed` for the
 resolution, then narrate the result according to the turning outcome table:
 ```bash
-get-rule --id cfi/class/cleric --linked
+search-rules "cleric rank 1 abilities"
 ```
 
 ## Worldbuilding During Play
@@ -698,7 +732,8 @@ as `arc_acts:`, because the story file does not travel with a save.
 | `mythras_gm.py` | CLI: persistence + resolution (JSON out) |
 | `mythras_engine.py` | Pure rules engine (importable, no I/O) |
 | `campaign_io.py` | Campaign publishing: export/import file trees |
-| `rules/<domain>/*.md` | The faceted rules graph (~100 pieces, full SRD); ingested by `load-rules`, queried via `list-rules`/`query-rules`/`get-rule` |
+| `rules/magic/powers/*.md`, `rules/*/*.md` | Our own curated pieces (powers, house rules), faceted into TypeDB by `load-rules` with the skeleton entries |
+| `rulesets/*.yaml`, `rulesets/*.skeleton.md` | Shipped ruleset definitions and their ORC skeletons; `retired-aliases.json` maps v1.2 rule ids to SRD passages |
 | `rules/{core-mechanics,combat,magic}.md` | Legacy monolithic references (human-readable source the pieces were distilled from) |
 | `schema.tql` | TypeDB myth- namespace (incl. myth-rule graph) |
 

@@ -7,8 +7,9 @@ topic: "powers"
 kind: "procedure"
 summary: "Core power: go over, and for fourteen rounds be harder to stop and unable to stop. Ours, built on the Mythras power chassis."
 facets: {"phase": ["combat"], "kind": ["procedure"], "magic-system": ["powers"], "licence": ["ours"], "stat": ["power-points"]}
-links: ["magic/powers/how-powers-work-here", "magic/superpowers", "magic/limits"]
+links: ["magic/powers/how-powers-work-here", "skeleton/mythras-imperative/superpowers"]
 licence: "ours"
+system: "cfi"
 ---
 
 **Core power. Free to enter, and it does not ask permission to end.**

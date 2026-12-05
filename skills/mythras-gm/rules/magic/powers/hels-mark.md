@@ -7,8 +7,9 @@ topic: "powers"
 kind: "procedure"
 summary: "Core power: she does not age, she knows when something behind her is wrong, and she feels magic without understanding it."
 facets: {"phase": ["exploration"], "kind": ["procedure"], "magic-system": ["powers"], "licence": ["ours"], "stat": ["power-points"]}
-links: ["magic/powers/how-powers-work-here", "magic/superpowers", "magic/powers/berserk"]
+links: ["magic/powers/how-powers-work-here", "skeleton/mythras-imperative/superpowers", "magic/powers/berserk"]
 licence: "ours"
+system: "cfi"
 ---
 
 **Core power.** Heightened Sense, in the Mythras sense, worn by somebody a death

@@ -119,8 +119,9 @@ instead of silently creating an unreachable orphan.
 4. **Do NOT preload the rules.** The CLI adjudicates every roll deterministically
    (`roll-skill`, `roll-opposed`, `resolve-attack`...), so you rarely need the
    prose at all. When a situation needs a rule the engine doesn't fully encode,
-   fetch only the relevant pieces from the rules graph (see below) -- never read
-   `rules/*.md` wholesale into context.
+   load the skeleton once (`get-skeleton`) and search the ruleset
+   (`search-rules`) for the rest (see below) -- never read rulebooks wholesale
+   into context.
 5. Recap the situation in 2-4 sentences, then play.
 
 ## Context discipline (load lazily -- keep the window small)
@@ -133,26 +134,29 @@ Every token you load is re-sent on every turn. Load the minimum:
   state (HP per location, fatigue, luck, AP, damage mod, combat styles).
 - **Skills are looked up by the CLI.** `roll-skill --id X --skill Perception`
   reads the value from the DB, so you do not need the skills dict in context.
-- **Rules on demand via the graph.** Compose the current situation into facets
-  and fetch just those pieces:
-  - `list-rules` -- the lean index (id/title/domain/topic/kind) for orientation;
-    skim once if needed. Prefer `query-rules` over loading this; add `--facets`
-    only if you actually need the tag lists (heavier), or `--category <domain>`
-    to narrow it.
+- **Rules: the skeleton once, then search.** Every campaign names a ruleset
+  (`get-campaign` shows it; `cfi` for Classic Fantasy Imperative,
+  `mythras-imperative` by default, or an owned one such as `cf`). Every lookup
+  is scoped to it.
+  - `get-skeleton` -- **load once at session start.** About a page and a half:
+    each part of the rules in a line or two, which engine command already
+    resolves it, and where the detail lives. An owned ruleset borrows the ORC
+    skeleton and its pointers become searches of the owner's own books.
+  - `search-rules "<question in plain words>"` -- keyword and meaning at once
+    over the full text of the ruleset's books; five cited snippets. Exact names
+    ("Weapon Precision") and questions ("can I add DEX to sling damage") both work.
+  - `get-passage --id <id>` -- the whole section behind a result or a skeleton
+    pointer.
   - `query-rules --facet dim=value [--facet ...] [--match any|all] [--linked]`
-    -- the live fetch. Dims: `phase action effect weapon trigger body severity
-    condition magic-system stat kind`. **Matching is `any` by default**, ranked
-    by how many facets a rule hits; `--match all` requires every one.
-    `--linked` appends one hop of related pieces. A misspelt dim or value is an
-    error naming the valid ones -- `effect=bypass-armour` used to return an
-    empty success, which reads exactly like a settled question.
-  - `list-facets [--dim <d>]` -- the vocabulary, when you are not sure of a
-    spelling.
-  - `get-rule --id <domain>/<slug> [--linked]` -- one specific piece.
-  - e.g. impaling wingspear into a flying foe's wing:
-    `query-rules --facet effect=impale --facet condition=flying --facet body=avian --linked`
-  - For Classic Fantasy Imperative campaigns the CFI pieces live in the same
-    `rules/` tree and are selected with `--system classic-fantasy`. See USAGE.md.
+    -- the curated graph: skeleton entries and our own powers, by situation.
+    Dims: `phase action effect weapon trigger body severity condition
+    magic-system stat kind`. A misspelt dim or value is an error naming the
+    valid ones.
+  - `get-rule --id <id>` -- one curated piece (`magic/powers/*`). Ids retired in
+    v1.3.0 (`magic/cfi/spell-fireball`, `magic/power-life-support`) still
+    answer, with the SRD passage that replaced them.
+  - `list-rulesets` -- what is installed and built. Owned books are added with
+    `ingest-book` on the owner's machine; see USAGE.md.
 - **`get-log --campaign <id> --limit N [--session N] [--full]`** when you need
   more history than the recent events in context (default 15). **`--full` adds
   the event title and the narrative** -- the verbatim dialogue written with
@@ -160,8 +164,8 @@ Every token you load is re-sent on every turn. Load the minimum:
   unreachable through the CLI.
 - **For a heavy one-off lookup, dispatch a subagent so the big result never
   lands in play context.** Three exist, all read-only, all with bounded output:
-  - **`rules-lookup`** -- one ruling out of the faceted graph. Returns
-    RULING / BECAUSE / SOURCE, or `NOT FOUND` with what it tried.
+  - **`rules-lookup`** -- one ruling out of the campaign's ruleset. Returns
+    RULING / BECAUSE / SOURCE (a citation), or `NOT FOUND` with what it tried.
   - **`setting-lookup`** -- what is already canon about a place, faction or
     custom, before you invent a second version of it at the table. Returns
     ANSWER / CANON, or `NOT ESTABLISHED` with what an invention would have to

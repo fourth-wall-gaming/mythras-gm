@@ -7,7 +7,9 @@ topic: "styles"
 kind: "procedure"
 summary: "Veilwrack flying overlay: Flight-capped Combat Style, aerial effect tweaks, dives, wind, falling."
 facets: {"phase": ["attack", "movement", "hazard"], "kind": ["procedure"], "condition": ["flying", "turbulence", "dead-air", "falling"], "body": ["wing", "avian"]}
-links: ["system/falling", "combat/hit-locations", "combat/charging"]
+links: ["skeleton/mythras-imperative/hazards", "skeleton/mythras-imperative/hit-locations-and-wounds", "skeleton/mythras-imperative/close-combat-situations"]
+licence: "ours"
+system: "mythras-imperative"
 ---
 
 Setting overlay for flying Alar (gathers the aerial rules scattered through combat):

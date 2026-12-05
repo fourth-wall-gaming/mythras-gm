@@ -1,10 +1,21 @@
 [project]
 name = "mythras-gm"
-version = "1.2.0"
+version = "1.3.0"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "typedb-driver>=3.8.0,<3.9",
     "pyyaml>=6.0.0",
+    # The rules index: embedded Qdrant (no server) and local ONNX embeddings
+    # (no API key). See rules_index.py.
+    "qdrant-client>=1.14.0",
+    "fastembed>=0.5.0",
+]
+
+[project.optional-dependencies]
+# Only for owners ingesting their own PDFs (ingest-book); players never need it.
+ingest = [
+    "pypdf>=5.0.0",
+    "cryptography>=42.0.0",
 ]
 
 [dependency-groups]

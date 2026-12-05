@@ -81,7 +81,7 @@ jobs:
         # The floor lives in pyproject.toml so this workflow and a local run
         # enforce the same number.
         run: >
-          uv run -q --project skills/mythras-gm
+          uv run -q --project skills/mythras-gm --extra ingest
           --with pytest --with pytest-cov
           pytest tests/ --cov --cov-report=term --cov-report=xml
 

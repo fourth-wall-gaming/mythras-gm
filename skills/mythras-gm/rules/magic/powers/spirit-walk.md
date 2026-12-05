@@ -7,8 +7,9 @@ topic: "powers"
 kind: "procedure"
 summary: "Power held by both traditions: trance, walk the spirit world, find and talk to spirits. A hostile spirit names one aim (Sever or Wound) and one opposed Willpower roll settles it. Not spirit combat."
 facets: {"phase": ["casting"], "kind": ["procedure"], "magic-system": ["powers", "demonology", "woodland"], "licence": ["ours"], "stat": ["power-points", "willpower"]}
-links: ["magic/powers/how-powers-work-here", "magic/powers/the-binding", "magic/powers/the-wild-line", "magic/powers/spirits-and-demons", "magic/superpowers"]
+links: ["magic/powers/how-powers-work-here", "magic/powers/the-binding", "magic/powers/the-wild-line", "magic/powers/spirits-and-demons", "skeleton/mythras-imperative/superpowers"]
 licence: "ours"
+system: "cfi"
 ---
 
 **Power.** Held by both traditions, and every spirit can tell which one is

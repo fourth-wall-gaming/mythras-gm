@@ -32,6 +32,7 @@ import sys
 
 import mythras_engine as eng
 import mythras_gm as gm
+import rules_index as ri
 
 FORMAT_VERSION = "1.2"
 
@@ -164,9 +165,11 @@ def export_campaign(campaign_id, outdir):
         camp = gm._get_entity(driver, "myth-campaign", campaign_id,
                               ["description", "content", "myth-game-date",
                                "myth-current-scene", "myth-session-number",
-                               "myth-time-index", "created-at", "myth-arc-json"])
+                               "myth-time-index", "created-at", "myth-arc-json",
+                               "myth-system"])
         if not camp:
             gm.fail(f"No campaign '{campaign_id}'")
+        ruleset = ri.canonical_ruleset(camp.get("myth-system"))
 
         # --- relations (gathered up front, attached to records below)
         presence = dict(_relation_pairs(driver, campaign_id, "myth-presence",
@@ -409,6 +412,7 @@ def export_campaign(campaign_id, outdir):
         "current_scene": camp.get("myth-current-scene"),
         "time_index": camp.get("myth-time-index"),
         "session_number": camp.get("myth-session-number"),
+        "ruleset": ruleset,
         # The plan, parsed: the story file it came from may not travel with a save.
         "arc_acts": _arc_acts(camp.get("myth-arc-json")) or None,
         "created_at": _ts(camp.get("created-at") or gm.get_timestamp()),
@@ -517,6 +521,12 @@ def export_campaign(campaign_id, outdir):
     for c in characters:
         d = subdir.get(c["type"], "npcs")
         slug = _slugify(c["name"], used)
+        # A sheet imported from <slug>.<ruleset>.json goes back to that file.
+        extras = c.get("extras") or {}
+        if isinstance(extras, str):
+            extras = json.loads(extras or "{}")
+        if extras.get("_sheet_ruleset") == ruleset:
+            slug = f"{slug}.{ruleset}"
         _write_json(os.path.join(outdir, "characters", d, slug + ".json"), c)
         char_index.append((c["type"], c["name"], c.get("description") or "",
                            f"characters/{d}/{slug}.json"))
@@ -748,8 +758,8 @@ is **not the save game**, and editing it does not change the game.
   `log-event`, `set-scene`, `update-character`, `add-lore`, etc. Never hand-edit
   the JSON/markdown here to change game state — those edits don't reach TypeDB and
   are lost on the next export.
-- **Load rules lazily** from the rules graph (`query-rules`, `get-rule`) — never
-  read `rules/*.md` wholesale into context.
+- **Load rules lazily**: `get-skeleton` once, then `search-rules` /
+  `get-passage` in the campaign's ruleset — never read rulebooks wholesale.
 - **Re-export** (`export-campaign`) when you want a fresh file snapshot for git.
 
 Campaign id: `{campaign_id}`
@@ -803,6 +813,41 @@ def _read_tree(path):
                     records.append(json.load(open(os.path.join(dirpath, fn))))
         return records
 
+    def character_records():
+        """Characters, choosing a ruleset sheet where one exists.
+
+        `gardwen.json` is the default sheet and `gardwen.cf.json` the same
+        person under the `cf` ruleset -- a cleric in one book, a druid in the
+        other. The sheet matching the campaign's ruleset is loaded and marked
+        (extras._sheet_ruleset) so export writes it back to the same file; the
+        others are never imported as extra people."""
+        ruleset = ri.canonical_ruleset(manifest.get("ruleset") or manifest.get("system"))
+        records = []
+        root = os.path.join(path, "characters")
+        if not os.path.isdir(root):
+            return records
+        for dirpath, _, files in os.walk(root):
+            jsons = sorted(f for f in files if f.endswith(".json"))
+            stems = {f[:-5] for f in jsons}
+            for fn in jsons:
+                stem = fn[:-5]
+                base, dot, variant = stem.rpartition(".")
+                if dot:                                   # a ruleset sheet
+                    if variant != ruleset:
+                        continue
+                    rec = json.load(open(os.path.join(dirpath, fn)))
+                    extras = rec.get("extras") or {}
+                    if isinstance(extras, str):
+                        extras = json.loads(extras or "{}")
+                    extras["_sheet_ruleset"] = variant
+                    rec["extras"] = extras
+                    records.append(rec)
+                    continue
+                if f"{stem}.{ruleset}" in stems:          # its ruleset sheet wins
+                    continue
+                records.append(json.load(open(os.path.join(dirpath, fn))))
+        return records
+
     events_path = os.path.join(path, "journal", "events.json")
     events = json.load(open(events_path)) if os.path.exists(events_path) else []
 
@@ -818,7 +863,7 @@ def _read_tree(path):
                       else {"knows": [], "agenda_requires": []}),
         "locations": md_records("locations"),
         "factions": md_records("factions"),
-        "characters": json_records("characters"),
+        "characters": character_records(),
         "templates": json_records("templates"),
         "encounters": json_records("encounters"),
         "events": events,
@@ -958,6 +1003,14 @@ def import_campaign(path, new_name=None, new_ids=False):
 
     _check_adventures(tree, idmap)
     arc = _manifest_arc(path, man)
+    # The ruleset the package declares (`system:` is the pre-1.3 key). An
+    # owned ruleset this machine has not built still imports: the save is the
+    # save, and rules search says how to build it when first asked.
+    ruleset = ri.canonical_ruleset(man.get("ruleset") or man.get("system"))
+    warnings = []
+    if ruleset not in {r["id"] for r in ri.list_rulesets()}:
+        warnings.append(f"ruleset '{ruleset}' is not installed here; rules search will "
+                        f"fail until it is built (ingest-book / build-index --ruleset {ruleset})")
 
     with gm.get_driver() as driver:
         cid = rid(man["id"])
@@ -977,7 +1030,9 @@ def import_campaign(path, new_name=None, new_ids=False):
              + _opt("myth-game-date", man.get("game_date"))
              + _opt("myth-current-scene", man.get("current_scene"))
              + _opt("myth-time-index", man.get("time_index"), quote=False)
-             + _opt("myth-arc-json", json.dumps(arc) if arc else None) + ";")
+             + _opt("myth-arc-json", json.dumps(arc) if arc else None)
+             + (f', has myth-system "{gm.escape_string(ruleset)}"'
+                if gm.declared(driver, "myth-system") else "") + ";")
         gm._write(driver, q)
 
         def link(eid, etype):
@@ -1289,6 +1344,7 @@ def import_campaign(path, new_name=None, new_ids=False):
                           "agendas", "beats", "facts", "adventures")},
             "knowledge_edges": len((tree.get("knowledge") or {}).get("knows") or []),
             "consequences": len((tree.get("knowledge") or {}).get("consequences") or []),
+            "ruleset": ruleset, "warnings": warnings,
             "new_ids": new_ids})
 
 

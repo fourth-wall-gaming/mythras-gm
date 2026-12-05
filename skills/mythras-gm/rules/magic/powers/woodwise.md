@@ -7,8 +7,9 @@ topic: "powers"
 kind: "procedure"
 summary: "Core power: what a feral elf knows without being taught — plants, animals, clean water, and leaving no trail."
 facets: {"phase": ["exploration"], "kind": ["procedure"], "magic-system": ["powers", "woodland"], "licence": ["ours"]}
-links: ["magic/powers/how-powers-work-here", "magic/powers/the-wild-line", "magic/superpowers"]
+links: ["magic/powers/how-powers-work-here", "magic/powers/the-wild-line", "skeleton/mythras-imperative/superpowers"]
 licence: "ours"
+system: "cfi"
 ---
 
 **Core power. Free, passive, and deliberately useless in a fight.**

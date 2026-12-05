@@ -7,8 +7,9 @@ topic: "powers"
 kind: "procedure"
 summary: "Core power: the Order's ritual magic. Needs the temple, the pool, the Order and time — which is why a High Priestess is formidable at home and ordinary on a boat."
 facets: {"phase": ["casting"], "kind": ["procedure"], "magic-system": ["powers", "theism"], "licence": ["ours"], "stat": ["power-points"]}
-links: ["magic/powers/how-powers-work-here", "magic/superpowers", "magic/limits", "magic/which-book"]
+links: ["magic/powers/how-powers-work-here", "skeleton/mythras-imperative/superpowers", "magic/which-book"]
 licence: "ours"
+system: "cfi"
 ---
 
 **Core power, carried by the Order of the Lake Lady.** Rites are not spells:

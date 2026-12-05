@@ -7,8 +7,9 @@ topic: "powers"
 kind: "procedure"
 summary: "Core power: the demonologists' sequence for putting a spirit into a person and keeping it there. Six steps, six points of failure."
 facets: {"phase": ["casting"], "kind": ["procedure"], "magic-system": ["powers", "demonology"], "licence": ["ours"], "stat": ["power-points"]}
-links: ["magic/powers/how-powers-work-here", "magic/powers/the-wild-line", "magic/powers/spirit-walk", "magic/powers/spirits-and-demons", "magic/scrolls", "magic/superpowers", "magic/binding-school"]
+links: ["magic/powers/how-powers-work-here", "magic/powers/the-wild-line", "magic/powers/spirit-walk", "magic/powers/spirits-and-demons", "magic/scrolls", "skeleton/mythras-imperative/superpowers"]
 licence: "ours"
+system: "cfi"
 ---
 
 **Core power.** The other half of `magic/powers/the-wild-line`, and the two

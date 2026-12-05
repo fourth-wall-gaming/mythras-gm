@@ -7,7 +7,9 @@ topic: "casting"
 kind: "rule"
 summary: "A spell written out for one use by somebody who does not know it: one grade harder, consumed on use whatever the result."
 facets: {"phase": ["casting"], "kind": ["procedure"], "magic-system": ["magic", "demonology", "woodland"]}
-links: ["magic/casting", "magic/learning", "magic/powers/the-binding", "magic/powers/spirits-and-demons"]
+links: ["skeleton/mythras-imperative/magic", "magic/powers/the-binding", "magic/powers/spirits-and-demons"]
+licence: "ours"
+system: "cfi"
 ---
 
 A **scroll** is a single casting written out in full by a practitioner fluent enough to do so, for
