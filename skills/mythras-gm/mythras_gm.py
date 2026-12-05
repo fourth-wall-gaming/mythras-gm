@@ -6847,7 +6847,7 @@ def build_parser():
     s = sub.add_parser("search-rules",
                        help="Search a ruleset's full text by keyword and meaning; "
                             "cited snippets (default: the campaign's ruleset)")
-    s.add_argument("terms", nargs="*", help="the question, in plain words")
+    s.add_argument("terms", nargs="*", default=[], help="the question, in plain words")
     s.add_argument("--query", help="the question (alternative to positional words)")
     s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
     s.add_argument("--limit", type=int, default=5)
