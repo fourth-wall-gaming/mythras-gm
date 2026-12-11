@@ -145,6 +145,10 @@ Every token you load is re-sent on every turn. Load the minimum:
   - `search-rules "<question in plain words>"` -- keyword and meaning at once
     over the full text of the ruleset's books; five cited snippets. Exact names
     ("Weapon Precision") and questions ("can I add DEX to sling damage") both work.
+    If the models cannot load (offline on the first run, no onnxruntime for the
+    platform) or the index is held by another process, it answers by keyword
+    alone and says so (`"mode": "keyword"` and a `note`): use the rule's own
+    words then. `MYTHRAS_RULES_SEARCH=keyword` forces it.
   - `get-passage --id <id>` -- the whole section behind a result or a skeleton
     pointer.
   - `query-rules --facet dim=value [--facet ...] [--match any|all] [--linked]`
