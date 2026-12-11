@@ -98,6 +98,10 @@ it in a package as `ruleset: "cfi"` in `campaign.yaml`. `get-campaign` shows it.
    - `list-rulesets` / `build-index --ruleset <id> [--rebuild]` -- state and
      upkeep. A shipped index builds itself on first search (about a minute, and
      a one-time ~200 MB model download); a stale one rebuilds itself.
+   - Without that download (offline, or no onnxruntime wheel for the platform)
+     or with the index open in another process, `search-rules` falls back to
+     keyword search over the same sections, needs no index, and reports
+     `"mode": "keyword"`. `MYTHRAS_RULES_SEARCH=keyword` forces the fallback.
 3. **The curated graph** -- skeleton entries and our own pieces
    (`rules/magic/powers/*`, house rules), faceted in TypeDB:
    `query-rules --facet effect=impale --facet condition=flying`,

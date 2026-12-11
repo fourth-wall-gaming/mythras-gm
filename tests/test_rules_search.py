@@ -117,9 +117,72 @@ def test_a_held_index_reports_the_lock(home, monkeypatch):
     try:
         monkeypatch.setattr(ri, "LOCK_WAIT_SECONDS", 0.3)
         with pytest.raises(ri.IndexLocked):
-            ri.search("fireball", "cfi")
+            ri._hybrid_search("fireball", "cfi")
     finally:
         held.close()
+
+
+# --- the keyword fallback ----------------------------------------------------
+
+def test_a_held_index_falls_back_to_keyword(home, monkeypatch):
+    ri.build_index("cfi")
+    held = ri._open_client(str(home / "index" / "cfi"))
+    try:
+        monkeypatch.setattr(ri, "LOCK_WAIT_SECONDS", 0.3)
+        hits, mode, why = ri.search_with_mode("fireball", "cfi")
+    finally:
+        held.close()
+    assert mode == "keyword" and "IndexLocked" in why
+    assert any("Fireball" in h["citation"] for h in hits)
+
+
+def test_no_model_falls_back_to_keyword(home, monkeypatch):
+    """Offline on the first run: the model download fails inside the embedder."""
+    def offline():
+        raise OSError("Could not connect to huggingface.co")
+    monkeypatch.setattr(ri, "get_embedder", offline)
+    hits, mode, why = ri.search_with_mode("turn undead", "cfi")
+    assert mode == "keyword" and "huggingface" in why
+    assert any("Turn" in h["citation"] for h in hits)
+    assert not (home / "index" / "cfi").exists()
+
+
+def test_no_qdrant_falls_back_to_keyword(home, monkeypatch):
+    import builtins
+    real = builtins.__import__
+
+    def no_qdrant(name, *a, **k):
+        if name.startswith(("qdrant_client", "fastembed")):
+            raise ImportError(f"No module named '{name}'")
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", no_qdrant)
+    hits, mode, _ = ri.search_with_mode("initiative", "mythras-imperative")
+    assert mode == "keyword" and hits
+
+
+def test_forced_keyword_needs_no_index(home, monkeypatch):
+    monkeypatch.setenv("MYTHRAS_RULES_SEARCH", "keyword")
+    hits, mode, _ = ri.search_with_mode("luck points", "cfi")
+    assert mode == "keyword" and not (home / "index").exists()
+    h = hits[0]
+    assert set(h) >= {"id", "citation", "score", "snippet"}
+    assert ri.get_passage(h["id"], "cfi")["citation"] == h["citation"]
+
+
+def test_keyword_search_honours_book_and_ruleset(home, monkeypatch):
+    monkeypatch.setenv("MYTHRAS_RULES_SEARCH", "keyword")
+    owned(home, "toy", {1: "# Toy Rules\n\n## Turning Undead\n\nToy clerics turn undead by shouting.\n"})
+    toy = ri.search("turning undead", "toy", limit=10)
+    assert toy and all(h["id"].startswith("toy-book/") for h in toy)
+    assert ri.search("turning undead", "cfi", book="no-such-book") == []
+
+
+def test_errors_that_are_the_gms_still_raise(home, monkeypatch):
+    def offline():
+        raise OSError("offline")
+    monkeypatch.setattr(ri, "get_embedder", offline)
+    with pytest.raises(ri.RulesetError):
+        ri.search_with_mode("anything", "no-such-ruleset")
 
 
 def test_building_refuses_a_home_inside_a_git_tree(tmp_path, monkeypatch):
@@ -131,7 +194,7 @@ def test_building_refuses_a_home_inside_a_git_tree(tmp_path, monkeypatch):
         ri.build_index("cfi")
 
 
-# --- golden searches (real models) -----------------------------------------
+# --- golden searches ----------------------------------------------------------
 
 GOLDEN_CFI = [
     ("can I add dex to sling damage", "Weapon Precision"),
@@ -154,4 +217,35 @@ def test_golden_cfi(query, expect, tmp_path_factory, monkeypatch):
     monkeypatch.delenv("MYTHRAS_EMBEDDER", raising=False)
     hits = ri.search(query, "cfi", limit=5)
     blob = " ".join(h["citation"] + " " + ri.get_passage(h["id"], "cfi")["text"][:4000] for h in hits)
+    assert expect.lower() in blob.lower(), [h["citation"] for h in hits]
+
+
+GOLDEN_MI = [
+    ("how does initiative work", "Initiative"),
+    ("luck points", "Luck"),
+    ("special effects bleed", "Bleed"),
+    ("hit locations table", "Hit Location"),
+    ("action points per round", "Action Points"),
+    ("fatigue levels", "Fatigue"),
+    ("falling damage", "Falling"),
+    ("parry with a shield", "Parry"),
+]
+
+
+@pytest.mark.parametrize("query,expect", GOLDEN_CFI)
+def test_golden_cfi_keyword(query, expect, monkeypatch):
+    """The fallback must still find the rule for the plain-words questions the
+    hybrid goldens ask -- no model, no index, every run."""
+    monkeypatch.setenv("MYTHRAS_RULES_SEARCH", "keyword")
+    hits = ri.search(query, "cfi", limit=5)
+    blob = " ".join(h["citation"] + " " + ri.get_passage(h["id"], "cfi")["text"][:4000] for h in hits)
+    assert expect.lower() in blob.lower(), [h["citation"] for h in hits]
+
+
+@pytest.mark.parametrize("query,expect", GOLDEN_MI)
+def test_golden_mythras_imperative_keyword(query, expect, monkeypatch):
+    monkeypatch.setenv("MYTHRAS_RULES_SEARCH", "keyword")
+    hits = ri.search(query, "mythras-imperative", limit=5)
+    blob = " ".join(h["citation"] + " " + ri.get_passage(h["id"], "mythras-imperative")["text"][:4000]
+                    for h in hits)
     assert expect.lower() in blob.lower(), [h["citation"] for h in hits]

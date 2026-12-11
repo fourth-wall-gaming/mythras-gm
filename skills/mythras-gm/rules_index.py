@@ -637,6 +637,29 @@ def _snippet(text):
 
 
 def search(query, ruleset_id, limit=5, book=None):
+    """Hybrid search, or keyword search when hybrid cannot run. The hits alone;
+    search_with_mode says which one answered and why."""
+    return search_with_mode(query, ruleset_id, limit=limit, book=book)[0]
+
+
+def search_with_mode(query, ruleset_id, limit=5, book=None):
+    """(hits, mode, why). Hybrid needs Qdrant, the ONNX models (downloaded once)
+    and the index folder to itself. Offline on a first run, on a platform with
+    no onnxruntime wheel, or with the index held by another process, the same
+    question is answered by keyword over the same chunks instead -- worse at
+    paraphrase, never an error. MYTHRAS_RULES_SEARCH=keyword forces it."""
+    if os.getenv("MYTHRAS_RULES_SEARCH", "").lower() == "keyword":
+        return keyword_search(query, ruleset_id, limit, book), "keyword", "MYTHRAS_RULES_SEARCH=keyword"
+    try:
+        return _hybrid_search(query, ruleset_id, limit, book), "hybrid", None
+    except (RulesetError, RulesHomeError, IndexMissing):
+        raise
+    except Exception as exc:            # noqa: BLE001 - any failure of the optional stack
+        why = f"{type(exc).__name__}: {exc}".split("\n")[0][:200]
+        return keyword_search(query, ruleset_id, limit, book), "keyword", why
+
+
+def _hybrid_search(query, ruleset_id, limit=5, book=None):
     """Keyword and meaning at once: a BM25 prefetch and a dense prefetch, fused
     by reciprocal rank. Always one ruleset; never a blend of two."""
     from qdrant_client import models
@@ -676,6 +699,89 @@ def _chunks_by_id(rs):
     if key not in _CHUNK_CACHE:
         _CHUNK_CACHE[key] = {c["id"]: c for c in chunk_ruleset(rs) + curated_chunks(rs)}
     return _CHUNK_CACHE[key]
+
+
+# --------------------------------------------------------------------------
+# Keyword search -- no Qdrant, no model, no network. BM25 over the chunks
+# get-passage cuts, with the section path counted three times so a heading
+# that names the rule outranks a passage that mentions it.
+# --------------------------------------------------------------------------
+
+_STOP = set("a an and are as at be by can do does for from how i if in is it its of on or "
+            "the to what when which who with my me you your".split())
+BM25_K1, BM25_B, HEADING_WEIGHT = 1.2, 0.75, 3
+_KW_CACHE = {}
+
+
+def _undouble(t):
+    """swimm -> swim, stopp -> stop; but fall, pass, kill keep theirs."""
+    return t[:-1] if len(t) > 3 and t[-1] == t[-2] and t[-1] not in "lsz" else t
+
+
+def _stem(t):
+    """A few suffixes off, then a final e, so grapple, grapples, grappled and
+    grappling all meet at grappl. Applied to query and text alike."""
+    t = _strip_suffix(t)
+    return t[:-1] if len(t) > 4 and t.endswith("e") else t
+
+
+def _strip_suffix(t):
+    if len(t) > 4 and t.endswith("ies"):
+        return t[:-3] + "y"
+    if len(t) > 5 and t.endswith("ing"):
+        return _undouble(t[:-3])
+    if len(t) > 4 and t.endswith("ed") and not t.endswith("eed"):
+        return _undouble(t[:-2])
+    if len(t) > 3 and t.endswith("es") and t[-3] in "sxz":
+        return t[:-2]
+    if len(t) > 3 and t.endswith("s") and not t.endswith(("ss", "us", "is")):
+        return t[:-1]
+    return t
+
+
+def _terms(text):
+    return [_stem(t) for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in _STOP]
+
+
+def _keyword_table(rs):
+    key = (rs["id"], rs["origin"], _fingerprint(rs))
+    if key not in _KW_CACHE:
+        docs = []
+        for c in _chunks_by_id(rs).values():
+            tf = collections.Counter(_terms(c["text"]))
+            for t in _terms(" ".join(c["section_path"])):
+                tf[t] += HEADING_WEIGHT
+            docs.append((c, tf, sum(tf.values())))
+        df = collections.Counter(t for _, tf, _ in docs for t in tf)
+        avg = sum(n for _, _, n in docs) / max(len(docs), 1)
+        _KW_CACHE[key] = (docs, df, avg)
+    return _KW_CACHE[key]
+
+
+def keyword_search(query, ruleset_id, limit=5, book=None):
+    """The fallback search: same results shape as hybrid, keyword only."""
+    import math
+    rs = load_ruleset(ruleset_id)
+    docs, df, avg = _keyword_table(rs)
+    n = len(docs)
+    q = set(_terms(query))
+    scored = []
+    for c, tf, dl in docs:
+        if book and c["book"] != book:
+            continue
+        s = 0.0
+        for t in q:
+            f = tf.get(t)
+            if f:
+                idf = math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5))
+                s += idf * f * (BM25_K1 + 1) / (f + BM25_K1 * (1 - BM25_B + BM25_B * dl / avg))
+        if s > 0:
+            scored.append((s, c))
+    scored.sort(key=lambda x: (-x[0], x[1]["id"]))
+    titles = _titles(rs)
+    return [{"id": c["id"], "citation": citation(c, titles), "score": round(s, 4),
+             "page": c.get("page"), "kind": c.get("kind"), "snippet": _snippet(c["text"])}
+            for s, c in scored[:limit]]
 
 
 def get_passage(chunk_id, ruleset_id):

@@ -5509,9 +5509,14 @@ def cmd_search_rules(args):
     if not query:
         fail("search-rules needs a query: search-rules \"can I add DEX to sling damage\"")
     rid, source = _rules_ruleset(args)
-    hits = _rules_call(ri.search, query, rid, limit=args.limit or 5, book=args.book)
-    out({"success": True, "ruleset": rid, "ruleset_from": source, "query": query,
-         "count": len(hits), "results": hits})
+    hits, mode, why = _rules_call(ri.search_with_mode, query, rid, limit=args.limit or 5,
+                                  book=args.book)
+    res = {"success": True, "ruleset": rid, "ruleset_from": source, "query": query,
+           "mode": mode, "count": len(hits), "results": hits}
+    if why:
+        res["note"] = (f"keyword-only search ({why}). Paraphrases match less well: "
+                       "search the rule's own words, or get-passage a hit's id.")
+    out(res)
 
 
 def cmd_ingest_book(args):
