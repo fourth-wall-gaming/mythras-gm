@@ -674,3 +674,21 @@ def test_stop_db_only_kills_a_server_this_cli_started():
     body = src.split("def _stop_native_server(")[1].split("\ndef ")[0]
     assert "NATIVE_PID_FILE" in body
     assert 'sub.add_parser("stop-db"' in src
+
+
+def test_update_campaign_owns_its_own_flags():
+    """--staging-notes, --arc-file and --played were once attached to whatever
+    parser `s` last named (retire-canon), so update-campaign crashed on every
+    call with AttributeError: 'Namespace' object has no attribute 'staging_notes'."""
+    parser = gm.build_parser()
+    args = parser.parse_args(["update-campaign", "--campaign", "c",
+                              "--staging-notes", "no roads",
+                              "--arc-file", "story.md", "--played", "a,b"])
+    assert (args.staging_notes, args.arc_file, args.played) == \
+        ("no roads", "story.md", "a,b")
+    bare = parser.parse_args(["update-campaign", "--campaign", "c",
+                              "--session-number", "1"])
+    assert bare.staging_notes is None and bare.arc_file is None and bare.played is None
+    with pytest.raises(SystemExit):
+        parser.parse_args(["retire-canon", "--id", "x", "--status", "live",
+                           "--played", "a"])
