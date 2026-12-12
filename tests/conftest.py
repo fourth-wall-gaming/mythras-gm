@@ -40,10 +40,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "skills", "myth
 import pytest  # noqa: E402
 
 
+# Why the last connection attempt failed, so a required-database failure can
+# say something more useful than "unreachable". A swallowed driver error cost a
+# CI round trip to diagnose a port mapping that was wrong by one digit.
+LAST_DRIVER_ERROR = None
+
+
 def _driver():
+    global LAST_DRIVER_ERROR
     try:
         from typedb.driver import TypeDB, Credentials, DriverOptions
-    except ImportError:
+    except ImportError as exc:
+        LAST_DRIVER_ERROR = f"typedb-driver is not installed: {exc}"
         return None
     try:
         return TypeDB.driver(
@@ -51,7 +59,8 @@ def _driver():
             Credentials(os.getenv("TYPEDB_USERNAME", "admin"),
                         os.getenv("TYPEDB_PASSWORD", "password")),
             DriverOptions(is_tls_enabled=False))
-    except Exception:
+    except Exception as exc:
+        LAST_DRIVER_ERROR = f"{type(exc).__name__}: {exc}"
         return None
 
 
@@ -86,6 +95,8 @@ def throwaway_database():
             tx.commit()
     except Exception as exc:      # provisioning failed; let tests skip themselves
         print(f"conftest: could not provision {TEST_DB}: {exc}", file=sys.stderr)
+        if os.environ.get("MYTHRAS_REQUIRE_DB"):
+            raise
         yield None
         return
 
@@ -96,3 +107,26 @@ def throwaway_database():
             d.databases.get(TEST_DB).delete()
         except Exception as exc:
             print(f"conftest: could not drop {TEST_DB}: {exc}", file=sys.stderr)
+
+
+def pytest_configure(config):
+    """Refuse to start without a database when the environment demands one.
+
+    A silent skip plus a coverage floor is a floor that can be satisfied by not
+    running the tests: with TypeDB absent, 64 database-backed tests skip and
+    overall coverage falls from 76% to 38%. CI sets MYTHRAS_REQUIRE_DB=1, so a
+    missing server stops the run there with one clear message, while a
+    developer with no server still gets the pure-logic half of the suite.
+    """
+    if not os.environ.get("MYTHRAS_REQUIRE_DB"):
+        return
+    if _driver() is None:
+        raise pytest.UsageError(
+            "MYTHRAS_REQUIRE_DB is set but TypeDB is unreachable at "
+            f"{os.getenv('TYPEDB_HOST', 'localhost')}:"
+            f"{os.getenv('TYPEDB_PORT', '1730')}. The database-backed tests "
+            "carry roughly half this suite's coverage and must not be skipped "
+            "where a floor is enforced. Start a server, or unset "
+            "MYTHRAS_REQUIRE_DB to run the pure-logic tests only.\n"
+            f"The driver said: {LAST_DRIVER_ERROR}"
+        )

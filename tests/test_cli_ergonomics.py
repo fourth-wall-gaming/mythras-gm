@@ -218,8 +218,11 @@ def test_the_hook_never_blocks_and_never_pulls():
     assert "exit 1" not in pre and "exit 2" not in pre, \
         "the preflight must not block the session"
     assert pre.count("exit 0") >= 3, "every path should exit 0"
-    assert "--pull" not in pre, "the hook must never pull an image; that is /mythras-gm:setup"
-    setup = (ROOT / "commands" / "setup.md").read_text()
+    assert "--pull" not in pre, "the hook must never pull an image; that is the setup skill"
+    # The opt-in slow path lives in the SKILL, not the command: Codex has no
+    # commands component, so a Codex user's only route to --docker --pull is
+    # the skill. commands/setup.md is now the Claude Code entry point for it.
+    setup = (ROOT / "skills" / "mythras-setup" / "SKILL.md").read_text()
     assert "--pull" in setup, "the slow path should be the one that pulls"
 
 
@@ -261,7 +264,12 @@ def test_the_marketplace_lists_the_campaign_too():
     names = {p["name"] for p in mk["plugins"]}
     assert {"mythras-gm", "purewater"} <= names, names
     pw = next(p for p in mk["plugins"] if p["name"] == "purewater")
-    assert pw["source"]["source"] == "github", "campaign should come from its own repo"
+    # `url`, not `github`: both are "the campaign's own repo", but only `url` is
+    # a plugin-source type BOTH hosts resolve. Codex skips an entry it cannot
+    # resolve rather than failing the marketplace, so the `github` form made the
+    # campaign silently absent there. See test_portability.py for the guard.
+    assert pw["source"]["source"] == "url", "campaign should come from its own repo"
+    assert pw["source"]["url"].endswith("purewater-campaign.git")
     assert pw["source"].get("ref"), "pin the campaign to a tag so installs are reproducible"
 
 
@@ -674,6 +682,249 @@ def test_stop_db_only_kills_a_server_this_cli_started():
     body = src.split("def _stop_native_server(")[1].split("\ndef ")[0]
     assert "NATIVE_PID_FILE" in body
     assert 'sub.add_parser("stop-db"' in src
+
+
+def test_every_handler_reads_only_flags_its_subparser_defines():
+    """A handler reading args.X where X is not on its own subparser is an
+    AttributeError on every invocation of that command.
+
+    This happened: update-campaign's --staging-notes, --arc-file and --played
+    were appended to build_parser after a bare `sub.add_parser("list-campaigns")`,
+    so they bound to whatever `s` still pointed at -- retire-canon -- and
+    update-campaign crashed on its first line for every caller.
+    """
+    import inspect
+    import re as _re
+
+    parser = gm.build_parser()
+    sub = [a for a in parser._actions if hasattr(a, "choices") and a.choices][0]
+    always = {"command", "func"}
+    broken = {}
+
+    for cmd, p in sub.choices.items():
+        fn = getattr(gm, "cmd_" + cmd.replace("-", "_"), None)
+        if fn is None:
+            continue
+        src = inspect.getsource(fn)
+        # Bare attribute reads only. getattr(args, "x", default) is deliberate
+        # and safe, so strip those calls before scanning.
+        src = _re.sub(r'getattr\(\s*args\s*,[^)]*\)', '', src)
+        read = set(_re.findall(r'\bargs\.([a-zA-Z_][a-zA-Z0-9_]*)', src))
+        dests = {a.dest for a in p._actions} | always
+        missing = sorted(read - dests)
+        if missing:
+            broken[cmd] = missing
+
+    assert not broken, (
+        "handlers read flags their subparser does not define: " + repr(broken))
+
+
+def test_get_campaign_reads_back_everything_update_campaign_writes():
+    """A save you can write and not read is half a save.
+
+    update-campaign gained --arc-file, --played and --staging-notes; get-campaign's
+    fetch list did not, so the arc loaded into the database and no command could
+    show it. The GM then has no way to tell a loaded arc from a missing one.
+    """
+    import inspect
+    import re as _re
+
+    # _set_attr(driver, "myth-campaign", <id>, "<attribute>", value): the
+    # attribute is the SECOND quoted string, not the first (that is the type).
+    written = set(_re.findall(
+        r'_set_attr\(\s*driver,\s*"myth-campaign",\s*[^,]+,\s*"([a-z][a-z-]*)"',
+        inspect.getsource(gm.cmd_update_campaign)))
+    read = set(_re.findall(r'"([a-z][a-z-]*)"',
+                           inspect.getsource(gm.cmd_get_campaign)))
+    assert "myth-arc-json" in written, "regex no longer matches the handler"
+    # _get_entity always returns id and name, so name needs no fetch entry.
+    # set-scene owns the scene; update-campaign never writes it.
+    missing = sorted(written - read - {"name"})
+    assert not missing, (
+        "update-campaign writes these and get-campaign cannot read them back: "
+        + repr(missing))
+
+
+def test_arc_acts_parse_for_and_takes_whole(tmp_path):
+    """An act's purpose and cost are prose that wraps. Both must survive whole.
+
+    The parser handled **Takes:** but not **For:**, so it fell back to "first
+    line that does not look like markup" -- which picked up a WRAPPED
+    CONTINUATION of the For paragraph -- and it read only the first physical
+    line of Takes. First Through's arc loaded into the save as three acts whose
+    purpose and cost were both sentence fragments, and nothing said so.
+    """
+    doc = tmp_path / "story.md"
+    doc.write_text(
+        "# ACT I — `d0 to d2` · THE NINE\n"
+        "\n"
+        "**For:** making the player love this place and these people, and\n"
+        "learning the job in their own hands. Light for two beats, then the\n"
+        "hardest night of their life.\n"
+        "\n"
+        "**Takes:** Ladder. Forty-two adults who are alive, well, and\n"
+        "permanently out of reach.\n"
+        "\n"
+        "| beat | who |\n"
+        "|---|---|\n"
+    )
+    acts = gm._parse_arc_acts(str(doc))
+    assert len(acts) == 1
+    a = acts[0]
+    assert a["act"] == "I"
+    assert a["when"] == "d0 to d2"
+    assert a["title"] == "THE NINE"
+    assert a["for"].startswith("making the player love this place")
+    assert a["for"].endswith("hardest night of their life.")
+    assert a["takes"].startswith("Ladder.")
+    assert a["takes"].endswith("permanently out of reach.")
+
+
+def test_update_event_can_amend_the_timestamp_log_event_can_set():
+    """created-at is second-granular, so events logged in one batch tie.
+
+    get-log sorts by (session, created-at), so a session written in a few
+    seconds comes back in arbitrary order. log-event --at exists to place an
+    event in story order instead of wall-clock order; update-event had no way
+    to amend it, so a journal already written out of order could not be
+    repaired through the CLI at all.
+    """
+    import inspect
+
+    parser = gm.build_parser()
+    sub = [a for a in parser._actions if hasattr(a, "choices") and a.choices][0]
+    assert "at" in {a.dest for a in sub.choices["log-event"]._actions}, \
+        "log-event lost --at"
+    assert "at" in {a.dest for a in sub.choices["update-event"]._actions}, \
+        "update-event cannot amend the timestamp log-event can set"
+    assert "created-at" in inspect.getsource(gm.cmd_update_event), \
+        "update-event takes --at but never writes created-at"
+
+
+def test_the_gm_canon_is_at_the_front_of_every_entry_point():
+    """The canon has to be in context before anybody narrates a line.
+
+    TABLE.md already carried most of these rules in its own section 0, and they
+    were broken anyway over one long evening -- because TABLE.md is a file you
+    read once and the project instructions are the thing that is actually in
+    front of you every run. So the short form lives at the top of those, with a
+    pointer to the full argument, and this test stops the copies drifting apart.
+
+    The instructions live in AGENTS.md because Codex reads only that, and
+    Claude Code reads AGENTS.md through a CLAUDE.md import -- one file for both
+    hosts. That the import is still in place is guarded by
+    test_portability.py::test_the_canon_is_single_sourced_for_both_hosts.
+    """
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent
+    table = (root / "skills" / "mythras-gm" / "TABLE.md").read_text()
+    agents = (root / "AGENTS.md").read_text()
+
+    # The canon is section 0: first thing after the preamble, not buried.
+    assert "## 0. THE CANON" in table
+    assert table.index("## 0. THE CANON") < table.index("## 1. Voice")
+    assert "## 0c. The five caught at the table" in table
+
+    # And it is at the FRONT of AGENTS.md -- above everything else.
+    assert "THE GM CANON" in agents, "AGENTS.md does not carry the canon"
+    assert agents.index("THE GM CANON") < 200, \
+        "the canon is not at the front of AGENTS.md"
+    assert "TABLE.md" in agents, "the canon in AGENTS.md has no lookup pointer"
+
+    # Every rule present in both, by its load-bearing phrase.
+    for rule in [
+        "ALWAYS MOVE THE ACTION FORWARD",
+        "rolling skills and taking actions",
+        "Narrate their experience",
+        "Hand back ONLY where there is something for them to do",
+        "Length follows the handover",
+        "Show it",
+        "The player's mind is not yours",
+        "Never hand out a read",
+        "protagonist, not the courier",
+        "Never foreshadow",
+        "One voice per NPC",
+        "No procedural drift",
+        "follow what the dice hand you",
+        "consequential stakes",
+        "Invent people, and connect them",
+        "Scale the stakes to the setting",
+        "Make it frightening",
+    ]:
+        assert rule in table, f"TABLE.md canon is missing: {rule}"
+        assert rule in agents, f"AGENTS.md canon is missing: {rule}"
+
+    # The phrase list above is hand-maintained and had silently fallen three
+    # rules behind. Count the rules too, so adding one to either file without
+    # the other fails here rather than drifting quietly.
+    import re as _re
+    words = {"ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
+             "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17}
+    stated = _re.search(r"^(\w+) reminders\.", agents, _re.M)
+    assert stated, "AGENTS.md no longer states how many reminders there are"
+    claimed = words.get(stated.group(1).lower())
+    assert claimed, f"unrecognised count word {stated.group(1)!r}"
+
+    in_agents = len(_re.findall(r"^(\d+)\. \*\*", agents, _re.M))
+    canon = table[table.index("## 0. THE CANON"):table.index("## 1. Voice")]
+    in_table = len(_re.findall(r"^\| \*\*(\d+)\*\* \|", canon, _re.M))
+    assert claimed == in_agents == in_table, (
+        f"canon drift: AGENTS.md says {claimed}, lists {in_agents}; "
+        f"TABLE.md's table has {in_table}")
+
+
+def test_no_dialogue_the_player_did_not_write_is_in_the_canon():
+    """The rule most often broken, and the one a direction from the player
+    makes easiest to break: "be sassy" authorises the act, never the lines."""
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent
+    both = ((root / "skills" / "mythras-gm" / "TABLE.md").read_text()
+            + (root / "AGENTS.md").read_text())
+    assert "no dialogue they did not write" in both.lower()
+    assert "authorises the act" in both.lower()
+
+
+def _species_owners():
+    """Every subcommand that takes --species, derived rather than listed.
+
+    Written out by hand this named `spawn`, which has no --species at all, and
+    missed `add-template`, which does. Deriving it means a new subcommand with
+    a body plan is covered the day it is added."""
+    parser = gm.build_parser()
+    sub = [a for a in parser._actions if hasattr(a, "choices") and a.choices][0]
+    return sorted(c for c, sp in sub.choices.items()
+                  if any(x.dest == "species" for x in sp._actions))
+
+
+def test_something_takes_a_species_at_all():
+    """If --species is ever renamed, the test below would pass vacuously."""
+    assert _species_owners(), "no subcommand takes --species"
+
+
+@pytest.mark.parametrize("cmd", _species_owners())
+def test_a_new_character_is_humanoid_unless_asked_otherwise(cmd):
+    """The default body plan was `avian`, which is a Veilwrack body plan.
+
+    Veilwrack is a sky realm of winged Alar, and the engine was written there
+    first, so its body plan became everyone's default. Every other campaign
+    therefore produced winged characters unless the GM remembered a flag:
+    wings, a Flight skill and a flying movement rate on a canal-city thief or
+    a fifteen-year-old courier. It is silent -- the sheet is valid, just wrong
+    -- and it reached played characters in at least two campaigns.
+
+    `humanoid` is the engine's baseline: USAGE.md already states that every
+    CFI race is a humanoid for hit-location purposes, and every test in this
+    suite passes `species="humanoid"` by hand. A setting that wants wings asks
+    for them.
+    """
+    parser = gm.build_parser()
+    sub = [a for a in parser._actions if hasattr(a, "choices") and a.choices][0]
+    action = [a for a in sub.choices[cmd]._actions if a.dest == "species"][0]
+    assert action.default == "humanoid", (
+        f"{cmd} defaults to {action.default!r}; a campaign that does not want "
+        f"wings should not have to say so")
+    # avian must stay reachable -- Veilwrack needs it, explicitly.
+    assert set(action.choices) == {"humanoid", "avian", "winged-quadruped"}
 
 
 def test_update_campaign_owns_its_own_flags():

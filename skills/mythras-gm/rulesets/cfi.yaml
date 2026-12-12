@@ -1,0 +1,10 @@
+# Classic Fantasy Imperative -- shipped, ORC licensed (vendor/cfi-srd).
+# Self-contained: CFI carries its own game system and combat chapters.
+id: cfi
+title: Classic Fantasy Imperative
+licence: orc
+skeleton: cfi
+books:
+  - id: cfi-srd
+    title: Classic Fantasy Imperative SRD
+    source: vendor/cfi-srd/rules-en

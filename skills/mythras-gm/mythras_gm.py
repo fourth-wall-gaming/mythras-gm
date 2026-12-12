@@ -13,7 +13,7 @@ Campaign:
 
 Characters:
     create-character --campaign ID --name N [--type pc|npc|creature]
-        [--species avian|humanoid|winged-quadruped] [--stats JSON] [--roll]
+        [--species humanoid|avian|winged-quadruped] [--stats JSON] [--roll]
         [--skills JSON] [--combat-styles JSON] [--equipment JSON]
         [--passions JSON] [--armor JSON] [--description D] [--narrative TEXT]
     get-character --id ID [--compact]
@@ -78,6 +78,10 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import mythras_engine as eng
 import mythras_effects as fx
 import world_tools as wt
+import adventure_tools as at
+import template_tools as tt
+import storyline_tools as st
+import rules_index as ri
 from score_tools import deep_merge, validate_score
 
 try:
@@ -389,7 +393,7 @@ def cmd_create_campaign(args):
         # A save that predates dual-ruleset support has no myth-system; writing
         # it there fails the insert outright. Mythras is the default anyway.
         if declared(driver, "myth-system"):
-            q += f', has myth-system "{escape_string(args.system)}"'
+            q += f', has myth-system "{escape_string(_campaign_ruleset_arg(args) or ri.DEFAULT_RULESET)}"'
         q += ";"
         _write(driver, q)
     out({"success": True, "id": cid})
@@ -400,10 +404,13 @@ def cmd_get_campaign(args):
         c = _get_entity(driver, "myth-campaign", args.campaign,
                         ["myth-system", "description", "content",
                          "myth-game-date", "myth-current-scene",
-                         "myth-session-number", "myth-time-index"])
+                         "myth-session-number", "myth-time-index",
+                         "myth-staging-notes", "myth-played-pcs",
+                         "myth-arc-json"])
     if not c:
         fail(f"No campaign '{args.campaign}'")
-    c.setdefault("myth-system", "mythras")
+    c["myth-system"] = ri.canonical_ruleset(c.get("myth-system"))
+    c["ruleset"] = c["myth-system"]
     out({"success": True, "campaign": c})
 
 
@@ -415,30 +422,61 @@ def _parse_arc_acts(path):
     story.md's own first section forbids.
     """
     text = open(path, encoding="utf-8").read()
-    acts, cur = [], None
+    labels = (("**For:**", "for"), ("**Takes:**", "takes"))
+    acts, cur, field = [], None, None
     for line in text.splitlines():
         m = re.match(r"^#\s+ACT\s+([IVXL]+)\s*[-—–]\s*(.*)$", line.strip())
         if m:
             if cur:
                 acts.append(cur)
             rest = m.group(2)
-            span, _, title = rest.partition("·")
+            span, sep, title = rest.partition("·")
+            # No separator means no span -- the whole heading is the title.
+            # Inventing a span from a title gave acts a `when` of "THE NINE".
             cur = {"act": m.group(1),
-                   "when": span.replace("`", "").strip(),
-                   "title": title.strip() or rest.strip(),
+                   "when": span.replace("`", "").strip() if sep else "",
+                   "title": (title.strip() if sep else rest.strip()),
                    "for": "", "takes": ""}
+            field = None
             continue
         if not cur:
             continue
         t = line.strip()
-        if t.startswith("**Takes:**"):
-            cur["takes"] = t[len("**Takes:**"):].strip()
-        elif t and not t.startswith(("|", "#", "-", "**", "`")) and not cur["for"]:
+        started = next((k for lab, k in labels if t.startswith(lab)), None)
+        if started:
+            lab = next(l for l, k in labels if k == started)
+            cur[started] = t[len(lab):].strip()
+            field = started
+        elif not t or t.startswith(("|", "#", "-", "**", "`")):
+            # Blank line or a new block ends the paragraph being collected.
+            field = None
+        elif field:
+            # A wrapped continuation of **For:** or **Takes:**.
+            cur[field] = (cur[field] + " " + t).strip()
+        elif not cur["for"]:
+            # An act whose purpose is a bare paragraph, with no **For:** label.
             cur["for"] = t
+            field = "for"
     if cur:
         acts.append(cur)
     if not acts:
         fail(f"no `# ACT ...` headings found in {path}")
+    return acts
+
+
+def arc_acts_from_file(path):
+    """The act skeleton with each act's span resolved to world-clock indices."""
+    acts = _parse_arc_acts(path)
+    for a in acts:
+        span = a["when"].replace("to", " ").split()
+        keys = [w for w in span if re.match(r"^d-?\d+(/\w+)?$", w)]
+        try:
+            a["index_from"] = eng.parse_time_key(
+                keys[0] if "/" in keys[0] else keys[0] + "/dawn")
+            a["index_to"] = eng.parse_time_key(
+                keys[-1] if "/" in keys[-1] else keys[-1] + "/night")
+        except (IndexError, ValueError):
+            a["index_from"] = a["index_to"] = None
     return acts
 
 
@@ -485,8 +523,9 @@ def cmd_update_campaign(args):
             _set_attr(driver, "myth-campaign", args.campaign, "description", args.description)
         if getattr(args, "narrative", None) is not None:
             _set_attr(driver, "myth-campaign", args.campaign, "content", args.narrative)
-        if getattr(args, "system", None) is not None:
-            _set_attr(driver, "myth-campaign", args.campaign, "myth-system", args.system)
+        if _campaign_ruleset_arg(args):
+            _set_attr(driver, "myth-campaign", args.campaign, "myth-system",
+                      _campaign_ruleset_arg(args))
         if args.game_date is not None:
             _set_attr(driver, "myth-campaign", args.campaign, "myth-game-date", args.game_date)
         if args.staging_notes is not None:
@@ -496,19 +535,8 @@ def cmd_update_campaign(args):
             _set_attr(driver, "myth-campaign", args.campaign, "myth-played-pcs",
                       args.played)
         if args.arc_file is not None:
-            acts = _parse_arc_acts(args.arc_file)
-            for a in acts:
-                span = a["when"].replace("to", " ").split()
-                keys = [w for w in span if re.match(r"^d-?\d+(/\w+)?$", w)]
-                try:
-                    a["index_from"] = eng.parse_time_key(
-                        keys[0] if "/" in keys[0] else keys[0] + "/dawn")
-                    a["index_to"] = eng.parse_time_key(
-                        keys[-1] if "/" in keys[-1] else keys[-1] + "/night")
-                except (IndexError, ValueError):
-                    a["index_from"] = a["index_to"] = None
             _set_attr(driver, "myth-campaign", args.campaign, "myth-arc-json",
-                      json.dumps(acts))
+                      json.dumps(arc_acts_from_file(args.arc_file)))
         session = args.session_number
         if session is None:
             session = getattr(args, "session", None)
@@ -924,6 +952,9 @@ def _brief_location(driver, loc_id):
           $camp has myth-staging-notes $sn;
         fetch {{ "sn": $sn }};''')
 
+    projected_here = _storyline_present(driver, loc_id)
+    if projected_here is not None:
+        here = [{"cn": name} for name in projected_here]
     notes = l.get("myth-staging-notes")
     out({"success": True, "id": loc_id, "kind": "location", "name": l["name"],
          "type": l.get("myth-location-type"),
@@ -1058,6 +1089,9 @@ def cmd_brief(args):
               (located: $c, location: $l) isa myth-presence;
               $l has name $ln;
             fetch {{ "ln": $ln }};""")
+        if _current_storyline():
+            loc = _location_at(driver, args.id)
+            where = [{"ln": loc["name"]}] if loc else []
         agendas = _fetch(driver, f"""
             match
               $c isa myth-character, has id "{escape_string(args.id)}";
@@ -1292,7 +1326,8 @@ def _subject_knowledge_edges(driver, knower_id=None, subject_id=None):
           try {{ $r has myth-session-number $sess; }};
           try {{ $r has myth-knowledge-certainty $ct; }};
           try {{ $r has myth-knowledge-source $src; }};
-        fetch {{ "knower_id": $ki, "knower": $kn, "subject_id": $si,
+          try {{ $r has myth-knowledge-since $since; }};
+        fetch {{ "since": $since, "knower_id": $ki, "knower": $kn, "subject_id": $si,
                  "subject": $sn, "subject_desc": $sd, "depth": $d, "route": $ro,
                  "note": $no, "attitude": $at, "session": $sess,
                  "certainty": $ct, "source": $src }};''')
@@ -1310,6 +1345,9 @@ def cmd_get_knowledge(args):
             participants = _event_participants(driver, args.campaign)
             witnessed = [eid for eid, ps in participants.items()
                          if any(pid == args.knower for pid, _ in ps)]
+            if _current_storyline():
+                visible = {e["id"] for e in _scope_events(driver, [{"id": eid} for eid in witnessed], args.campaign)}
+                witnessed = [eid for eid in witnessed if eid in visible]
             explicit = {e["subject_id"] for e in edges}
             # Only list witnessed events that carry no edge of their own -- an
             # edge means we have recorded their particular reading of it.
@@ -1416,6 +1454,103 @@ def _lore_about(driver, subject_id):
           (lore: $l, subject: $s) isa myth-lore-about;
           $l isa myth-lore, has id $i, has name $n;
         fetch {{ "id": $i, "title": $n }};''')
+
+
+SKILL_POOLS = ("myth-skills-json", "myth-combat-styles-json",
+               "myth-passions-json")
+
+
+def _locate_skill(char, skill_name):
+    """Which pool a resolved skill, style or passion lives in.
+
+    _resolve_skill returns the name and value but not the blob, and improving
+    one means writing it back to the right place: a combat style merged into
+    the skills blob would create a duplicate and leave the real style untouched.
+    """
+    name, value = _resolve_skill(char, skill_name)
+    for pool in SKILL_POOLS:
+        if name in (char.get(pool) or {}):
+            return pool, name, value
+    fail(f"resolved '{name}' on {char['name']} but cannot find which pool it "
+         f"is in (looked in {', '.join(SKILL_POOLS)})")
+
+
+def cmd_award_experience(args):
+    """Add experience rolls to a character.
+
+    Accumulates rather than replacing: a GM awarding after each of two sessions
+    must not silently wipe the first award. The rule asks for 1-3 per session
+    at a natural break point, but catching up several sessions at once is a
+    real thing a GM does, so the count is not capped -- only required to be
+    positive, because awarding zero or minus two is a typo rather than an
+    intention.
+    """
+    rolls = 1 if args.rolls is None else args.rolls
+    if rolls < 1:
+        fail(f"--rolls must be at least 1 (got {rolls}). The rule awards 1-3 "
+             "per session at natural break points.")
+    with get_driver() as driver:
+        char = _load_character(driver, args.id)
+        have = char.get("myth-experience-rolls") or 0
+        total = have + rolls
+        _set_attr(driver, "myth-character", args.id, "myth-experience-rolls",
+                  total, quote=False)
+    out({"success": True, "id": args.id, "name": char["name"],
+         "awarded": rolls, "experience_rolls": total})
+
+
+def cmd_improve_skill(args):
+    """Spend an experience roll on one skill, style or passion.
+
+    From skill/experience: the player rolls 1d100+INT against the skill;
+    >= skill gains 1d4+1%, below it gains +1%. Note the direction -- this is
+    the opposite of every other check in the game. A LOW skill is easy to beat
+    and improves fast; a high one grinds a point at a time, which is the whole
+    shape of advancement in Mythras.
+
+    --fumbled takes the free +1% the rule gives a skill fumbled during play. It
+    costs no experience roll and makes no check: it is awarded for having
+    failed badly, not for having studied.
+    """
+    with get_driver() as driver:
+        char = _load_character(driver, args.id)
+        pool, name, before = _locate_skill(char, args.skill)
+
+        if args.fumbled:
+            # Free, and deliberately not a check.
+            roll = total = None
+            beat = False
+            gain = 1
+            spent = False
+            remaining = char.get("myth-experience-rolls") or 0
+        else:
+            remaining = char.get("myth-experience-rolls") or 0
+            if remaining < 1:
+                fail(f"{char['name']} has no experience rolls to spend. "
+                     "Award some with `award-experience --id <char> --rolls N`, "
+                     "or take the free point for a skill fumbled in play with "
+                     "`improve-skill --fumbled`.")
+            int_score = (char.get("myth-characteristics-json") or {}).get("INT", 0)
+            roll = args.roll if args.roll is not None else eng.roll_dice("1d100")["total"]
+            total = roll + int_score
+            beat = total >= before
+            gain = eng.roll_dice("1d4")["total"] + 1 if beat else 1
+            spent = True
+            remaining -= 1
+            _set_attr(driver, "myth-character", args.id,
+                      "myth-experience-rolls", remaining, quote=False)
+
+        after = before + gain
+        updated = dict(char.get(pool) or {})
+        updated[name] = after
+        _set_attr(driver, "myth-character", args.id, pool, json.dumps(updated))
+
+    out({"success": True, "id": args.id, "name": char["name"],
+         "skill": name, "pool": pool,
+         "roll": roll, "total": total, "beat": beat,
+         "fumbled": bool(args.fumbled), "spent_a_roll": spent,
+         "gain": gain, "from": before, "to": after,
+         "experience_rolls": remaining})
 
 
 def cmd_apply_damage(args):
@@ -2175,23 +2310,7 @@ def _place_character(driver, cid, loc_id):
 
 def cmd_move_character(args):
     with get_driver() as driver:
-        # remove any existing presence
-        existing = _fetch(driver, f'''
-            match
-              $c isa myth-character, has id "{escape_string(args.id)}";
-              $r isa myth-presence, links (located: $c);
-            fetch {{ "x": $c.id }};''')
-        if existing:
-            _write(driver, f'''
-                match
-                  $c isa myth-character, has id "{escape_string(args.id)}";
-                  $r isa myth-presence, links (located: $c);
-                delete $r;''')
-        _write(driver, f'''
-            match
-              $c isa myth-character, has id "{escape_string(args.id)}";
-              $l isa myth-location, has id "{escape_string(args.location)}";
-            insert (located: $c, location: $l) isa myth-presence;''')
+        _place_character(driver, args.id, args.location)
     out({"success": True})
 
 
@@ -2290,6 +2409,9 @@ def cmd_update_event(args):
         "myth-event-visibility": getattr(args, "visibility", None),
     }
     with get_driver() as driver:
+        if getattr(args, "when", None):
+            _set_attr(driver, "myth-game-event", args.id, "myth-time-index",
+                      eng.parse_time_key(args.when), quote=False)
         if not _fetch(driver, f'''
                 match $e isa myth-game-event, has id "{escape_string(args.id)}";
                 fetch {{ "id": $e.id }};'''):
@@ -2304,6 +2426,9 @@ def cmd_update_event(args):
         if args.session is not None:
             _set_attr(driver, "myth-game-event", args.id,
                       "myth-session-number", args.session, quote=False)
+        if getattr(args, "at", None) is not None:
+            _set_attr(driver, "myth-game-event", args.id, "created-at",
+                      args.at, quote=False)
 
         linked = 0
         participant_types = ["myth-character", "myth-location", "myth-faction",
@@ -2357,6 +2482,7 @@ def cmd_get_log(args):
                      "session": $sn{_optf(driver,
                          ("myth-event-visibility", "vis", "visibility"),
                          ("myth-canon-status", "cs", "canon"))} }};''')
+        rows = _scope_events(driver, rows, args.campaign)
         participants = _event_participants(driver, args.campaign)
     for r in rows:
         r["who"] = participants.get(r["id"], [])
@@ -2541,7 +2667,7 @@ AGENDA_ATTRS = ["description", "content", "myth-agenda-status",
                 "myth-agenda-priority"]
 BEAT_ATTRS = ["description", "content", "myth-beat-status", "myth-beat-when",
               "myth-beat-trigger", "myth-beat-onscreen-if", "myth-time-index",
-              "myth-beat-branches-json", "myth-beat-result"]
+              "myth-beat-branches-json", "myth-beat-result", "myth-beat-offset"]
 
 # Anything that can hold or be targeted by an agenda, or be cast in a beat.
 AGENDA_HOLDER_TYPES = ["myth-character", "myth-faction"]
@@ -2628,6 +2754,7 @@ def _beat_record(driver, bid):
         "onscreen_if": b.get("myth-beat-onscreen-if"),
         "branches": b.get("myth-beat-branches-json"),
         "result": b.get("myth-beat-result"),
+        "offset": b.get("myth-beat-offset"),
         "narrative": b.get("content"),
         "agenda": ag["id"] if ag else None,
         "agenda_title": ag["name"] if ag else None,
@@ -3410,6 +3537,7 @@ def cmd_forecast(args):
         agendas = _campaign_agendas(driver, args.campaign)
         beats = _campaign_beats(driver, args.campaign)
         pc_ids, pc_places = _pc_presence(driver, args.campaign)
+        templates = _templates_near(driver, args.campaign)
 
     live = {a["id"]: a for a in agendas if a["status"] in ("active", "pending")}
     pending = [b for b in beats
@@ -3451,7 +3579,8 @@ def cmd_forecast(args):
          "arc": arc,
          "thread": thread,
          "silent_agendas": silent,
-         "silent_count": len(silent)})
+         "silent_count": len(silent),
+         "templates": templates})
 
 
 def cmd_tick(args):
@@ -3488,7 +3617,8 @@ def cmd_tick(args):
         settle = _cascade(driver, args.campaign)
         activated = settle["activated_agendas"]
         if (settle["activated_agendas"] or settle["cancelled_beats"]
-                or settle["retired_facts"]):
+                or settle["retired_facts"] or settle["started_templates"]
+                or settle["spent_templates"]):
             agendas = _campaign_agendas(driver, args.campaign)
 
         clocks = {a["id"]: a["clock"]["filled"] for a in agendas}
@@ -3520,6 +3650,9 @@ def cmd_tick(args):
          "from": eng.format_time_key(was) if was is not None else None,
          "now": args.to, "time_index": now,
          "activated_agendas": activated,
+         "started_templates": settle["started_templates"],
+         "spent_templates": settle["spent_templates"],
+         "unreachable_templates": settle["unreachable_templates"],
          "cancelled_beats": settle["cancelled_beats"],
          "retired_facts": settle["retired_facts"],
          "pc_locations": pc_places,
@@ -3794,10 +3927,22 @@ def _cascade(driver, campaign_id, established=()):
                           "myth-agenda-clock-filled", ch["clock_to"], quote=False)
             report["agenda_changes"].append(ch)
 
-    # knowledge-gated activations (idempotent)
+    # adventure templates: start what is due, spend what has finished
+    camp = _get_entity(driver, "myth-campaign", campaign_id, ["myth-time-index"])
+    report.update(_template_settle(driver, campaign_id, (camp or {}).get("myth-time-index")))
+    if report["started_templates"] or report["spent_templates"]:
+        flat = [{"id": a["id"], "title": a["title"], "status": a["status"],
+                 "clock": dict(a["clock"]), "priority": a["priority"],
+                 "holder": (a.get("holder") or {}).get("id")}
+                for a in _campaign_agendas(driver, campaign_id)]
+
+    # knowledge-gated activations (idempotent). An agenda belonging to a
+    # template that has not started sleeps until the template does.
+    asleep = {aid for t in _campaign_templates(driver, campaign_id)
+              if t["status"] == "waiting" for aid in t["agendas"]}
     edges = _flatten_edges(_knowledge_edges(driver, campaign_id))
     reqs = _agenda_requirements(driver, campaign_id)
-    for a in eng.agendas_to_activate(flat, reqs, edges):
+    for a in eng.agendas_to_activate([f for f in flat if f["id"] not in asleep], reqs, edges):
         _set_attr(driver, "myth-agenda", a["id"], "myth-agenda-status", "active")
         for f in flat:
             if f["id"] == a["id"]:
@@ -4147,7 +4292,47 @@ def _rule_links(driver, rule_id):
 # ---------------------------------------------------------------------------
 
 COMPOSE_FILE = os.path.join(_PROJECT_ROOT, "docker-compose.yml")
-ENGINE_POINTER = os.path.expanduser("~/.claude/mythras-gm/engine-root")
+# A plugin cannot resolve a sibling plugin's root, so a campaign package finds
+# this engine by reading a pointer file rather than by searching for it. Two
+# locations, written in this order and read in this order:
+#
+#   ~/.mythras-gm/engine-root        host-neutral; what a campaign should read
+#   ~/.claude/mythras-gm/engine-root the original; what every campaign already
+#                                    shipped reads, and the only one they read
+#
+# The second is not a statement that Claude Code is installed -- it is simply
+# where this was first put, and it keeps working under Codex untouched. But a
+# campaign author reading that path cannot know it is host-neutral, and a
+# campaign is a separately versioned plugin that may not be updated for
+# months, so both are written until the campaigns have moved.
+ENGINE_POINTERS = (
+    os.path.expanduser("~/.mythras-gm/engine-root"),
+    os.path.expanduser("~/.claude/mythras-gm/engine-root"),
+)
+ENGINE_POINTER = ENGINE_POINTERS[1]   # cited in docs and by installed campaigns
+
+
+def _write_engine_pointers(root, paths=ENGINE_POINTERS):
+    """Record this engine's location at every pointer path.
+
+    Returns a list of (path, ok, detail). Each location is attempted
+    independently and a failure is reported rather than raised: a sandboxed
+    host may permit one and refuse the other, and `init-db` must still come up
+    either way. The pointer is how a campaign avoids searching -- it is a
+    convenience, never a precondition.
+    """
+    results = []
+    for path in paths:
+        try:
+            parent = os.path.dirname(path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write(root + "\n")
+            results.append((path, True, ""))
+        except Exception as e:
+            results.append((path, False, str(e)[:120]))
+    return results
 TYPEDB_IMAGE = "typedb/typedb:3.8.0"   # docker path, kept for people who already run it
 
 # --- native TypeDB, no Docker -----------------------------------------------
@@ -4656,9 +4841,11 @@ def cmd_init_db(args):
     # load-rules is scoped to one at a time, so loading only the default left a
     # database with no CFI spells in it -- which is most of the spell library.
     loaded, rules_ok = {}, True
-    for system in ("mythras", "classic-fantasy"):
+    # Every shipped ruleset's skeleton plus our pieces; mythras-imperative first
+    # so CFI pieces linking into its skeleton find their targets.
+    for system in ("mythras-imperative", "cfi"):
         a2 = _A()
-        a2.dir, a2.system = None, system
+        a2.dir, a2.system, a2.ruleset = None, system, system
         ok, payload = _quiet(cmd_load_rules, a2)
         rules_ok = rules_ok and ok
         loaded[system] = (payload or {}).get("rules_loaded", "?") if ok else "failed"
@@ -4670,13 +4857,8 @@ def cmd_init_db(args):
     # A plugin cannot resolve a sibling plugin's root, so the campaign package
     # has no way to locate this CLI except by searching for it. Writing the path
     # here turns that search into a file read.
-    try:
-        os.makedirs(os.path.dirname(ENGINE_POINTER), exist_ok=True)
-        with open(ENGINE_POINTER, "w") as fh:
-            fh.write(_PROJECT_ROOT + "\n")
-        note("engine pointer", True, ENGINE_POINTER)
-    except Exception as e:
-        note("engine pointer", False, str(e)[:120])
+    for path, ok, detail in _write_engine_pointers(_PROJECT_ROOT):
+        note(f"engine pointer {path}", ok, detail)
 
     out({"success": True, "database": name,
          "host": f"{TYPEDB_HOST}:{TYPEDB_PORT}", "steps": steps,
@@ -4893,27 +5075,29 @@ def _piece_system(meta):
     """
     explicit = meta.get("system")
     if explicit:
-        return str(explicit).strip().lower()
+        return ri.canonical_ruleset(str(explicit))
     rid = str(meta.get("id", ""))
     if rid.startswith("cfi/") or "/cfi/" in rid:
-        return "classic-fantasy"
+        return "cfi"
     facets = meta.get("facets") or {}
     sources = facets.get("source") or [] if isinstance(facets, dict) else []
     if any("classic-fantasy" in str(x).lower() for x in sources):
-        return "classic-fantasy"
+        return "cfi"
     if "classic fantasy" in str(meta.get("source", "")).lower():
-        return "classic-fantasy"
-    return "mythras"
+        return "cfi"
+    return ri.DEFAULT_RULESET
 
 
 def cmd_load_rules(args):
-    """Walk <dir>/*.md (frontmatter + body) and (re)build the rules graph for ONE
-    system. Idempotent per-system: clears only this system's myth-rule pieces,
-    their tags, and their links, then reloads. Shared facets are reused, never
-    deleted (the other system may still tag them). Rules are GLOBAL (no campaign).
+    """(Re)build the curated graph for ONE ruleset: its skeleton entries (shipped
+    rulesets only) plus our own pieces in <dir>/*.md that belong to it.
+    Idempotent per ruleset: clears only that ruleset's myth-rule pieces, their
+    tags, and their links, then reloads. Shared facets are reused, never deleted.
+    Rules are GLOBAL (no campaign). The books themselves are not here -- they
+    are in the rules index (search-rules); this graph is the map and our powers.
     """
     import campaign_io
-    system = (args.system or "mythras").strip().lower()
+    system = ri.canonical_ruleset(getattr(args, "ruleset", None) or args.system)
     if args.dir:
         rules_dir = args.dir if os.path.isabs(args.dir) else os.path.join(_SKILL_DIR, args.dir)
     else:
@@ -4922,6 +5106,12 @@ def cmd_load_rules(args):
         fail(f"No rules directory: {rules_dir}")
 
     pieces = []
+    try:
+        rs = ri.load_ruleset(system)
+    except ri.RulesetError as exc:
+        fail(str(exc))
+    if rs["origin"] == "shipped" and rs.get("skeleton") == system:
+        pieces += ri.skeleton_pieces(system)
     for root, _dirs, files in os.walk(rules_dir):
         for fn in sorted(files):
             if not fn.endswith(".md"):
@@ -4935,13 +5125,27 @@ def cmd_load_rules(args):
             pieces.append(meta)
 
     if not pieces:
-        fail(f"No rule files with frontmatter `id` and system '{system}' under {rules_dir}")
+        fail(f"No skeleton and no rule files for ruleset '{system}' under {rules_dir}")
 
     with get_driver() as driver:
-        # Clear ONLY this system's graph. Delete tags/links that touch a rule of
-        # this system, then the rule entities. Leave facets (shared) in place.
-        # Also clear legacy untagged rules (pre-system-scoping migration) when
-        # reloading the default "mythras" system so the first tagged load succeeds.
+        # Migration: v1.2 and earlier tagged pieces "mythras" / "classic-fantasy",
+        # and older saves left them untagged. Those pieces are retired (their ids
+        # answer through rulesets/retired-aliases.json), so clear them on any load.
+        for legacy in ("mythras", "classic-fantasy"):
+            for role in ("rule", "linked"):
+                _write(driver, f'''
+                    match $r isa myth-rule, has myth-rule-system "{legacy}";
+                          $rel isa myth-rule-link, links ({role}: $r);
+                    delete $rel;''')
+            _write(driver, f'''
+                match $r isa myth-rule, has myth-rule-system "{legacy}";
+                      $rel isa myth-rule-tagged, links (rule: $r);
+                delete $rel;''')
+            _write(driver, f'''
+                match $r isa myth-rule, has myth-rule-system "{legacy}";
+                delete $r;''')
+        # Clear ONLY this ruleset's graph. Delete tags/links that touch a rule of
+        # this ruleset, then the rule entities. Leave facets (shared) in place.
         _write(driver, f'''
             match $r isa myth-rule, has myth-rule-system "{escape_string(system)}";
                   $rel isa myth-rule-tagged, links (rule: $r);
@@ -4962,7 +5166,7 @@ def cmd_load_rules(args):
         _write(driver, f'''
             match $r isa myth-rule, has myth-rule-system "{escape_string(system)}";
             delete $r;''')
-        if system == "mythras":
+        if True:
             # Migration: remove legacy rules that have no myth-rule-system attribute.
             _write(driver, '''
                 match $r isa myth-rule; not { $r has myth-rule-system $s; };
@@ -5026,7 +5230,7 @@ def cmd_load_rules(args):
                         insert (rule: $r, linked: $t) isa myth-rule-link;''')
                     link_count += 1
 
-    out({"success": True, "system": system,
+    out({"success": True, "system": system, "ruleset": system,
          "rules_loaded": len(pieces), "links_loaded": link_count})
 
 
@@ -5064,12 +5268,38 @@ def cmd_list_rules(args):
          "rules": sorted(rows, key=lambda r: (r["domain"], r["topic"], r["title"]))})
 
 
+_RETIRED = None
+
+
+def _retired_alias(rule_id):
+    """Where a retired curated rule id now lives. Sheets, the spell registry
+    and old journals still cite the v1.2 ids; they must keep resolving."""
+    global _RETIRED
+    if _RETIRED is None:
+        p = os.path.join(ri.SHIPPED_RULESETS, "retired-aliases.json")
+        _RETIRED = json.load(open(p)).get("aliases", {}) if os.path.isfile(p) else {}
+    return _RETIRED.get(rule_id)
+
+
 def cmd_get_rule(args):
-    """One rule piece in full; with --linked, append its linked neighbours."""
+    """One rule piece in full; with --linked, append its linked neighbours.
+    A retired id answers with the SRD passage that replaced it."""
+    alias = _retired_alias(args.id)
+    if alias and alias.get("rule"):
+        args.id = alias["rule"]
+    elif alias:
+        p = _rules_call(ri.get_passage, alias["id"], alias["ruleset"])
+        out({"success": True, "retired": True,
+             "note": f"'{args.id}' was retired in v1.3.0; this is the {alias['ruleset']} "
+                     f"passage that replaced it. Use search-rules for more.",
+             "rule": {"id": args.id, "see": p["id"], "ruleset": alias["ruleset"],
+                      "name": p["citation"], "content": p["text"]}})
+        return
     with get_driver() as driver:
         r = _get_entity(driver, "myth-rule", args.id, RULE_ATTRS)
         if not r:
-            fail(f"No rule '{args.id}'")
+            fail(f"No rule '{args.id}'. Rules are in the books now: try "
+                 f"search-rules \"{args.id.rsplit('/', 1)[-1].replace('-', ' ')}\"")
         facets = {}
         for f in _rule_facets(driver, args.id):
             facets.setdefault(f["dim"], []).append(f["value"])
@@ -5196,6 +5426,216 @@ def cmd_query_rules(args):
          "count": len(results), "rules": results, "linked": linked})
 
 
+# ---------------------------------------------------------------------------
+# The rules index -- full text of every book in a ruleset, searched by keyword
+# and by meaning, always within ONE ruleset. See rules_index.py; the curated
+# graph above holds the skeleton and our own powers, this holds the books.
+# ---------------------------------------------------------------------------
+
+def _campaign_ruleset():
+    """The active campaign's declared ruleset, or None when there is no single
+    campaign to ask (or no database). Never fails: rules lookups must work
+    without a game in progress."""
+    try:
+        cid = os.getenv("MYTHRAS_CAMPAIGN") or DEFAULT_CAMPAIGN
+        with get_driver() as driver:
+            if not cid:
+                rows = _fetch(driver, 'match $c isa myth-campaign, has id $i; fetch { "id": $i };')
+                if len(rows) != 1:
+                    return None
+                cid = rows[0]["id"]
+            rows = _fetch(driver, f'''match $c isa myth-campaign, has id "{escape_string(cid)}",
+                                        has myth-system $s; fetch {{ "s": $s }};''')
+        return rows[0]["s"] if rows else None
+    except SystemExit:
+        return None
+    except Exception:
+        return None
+
+
+def _rules_ruleset(args):
+    """(ruleset id, where it came from): --ruleset, else the campaign's, else
+    the shipped default."""
+    if getattr(args, "ruleset", None):
+        return ri.canonical_ruleset(args.ruleset), "flag"
+    camp = _campaign_ruleset()
+    if camp:
+        return ri.canonical_ruleset(camp), "campaign"
+    return ri.DEFAULT_RULESET, "default"
+
+
+def _campaign_ruleset_arg(args):
+    """--ruleset (or the old --system) on a campaign command, checked against
+    the installed rulesets; None when neither was given."""
+    given = getattr(args, "ruleset", None) or getattr(args, "system", None)
+    if not given:
+        return None
+    rid = ri.canonical_ruleset(given)
+    known = [r["id"] for r in ri.list_rulesets()]
+    if rid not in known:
+        fail(f"No ruleset '{rid}'. Known rulesets: {', '.join(known)}. "
+             "An owned ruleset appears once ingest-book has built it.")
+    return rid
+
+
+def _rules_call(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except (ri.RulesetError, ri.RulesHomeError, ri.IndexMissing, ri.IndexLocked) as exc:
+        fail(str(exc))
+
+
+def cmd_list_rulesets(args):
+    rows = []
+    for rs in _rules_call(ri.list_rulesets):
+        state, why = _rules_call(ri.index_state, rs["id"])
+        m = ri._manifest(rs["id"]) or {}
+        rows.append({"id": rs["id"], "title": rs.get("title"), "licence": rs.get("licence"),
+                     "origin": rs["origin"], "skeleton": rs.get("skeleton"),
+                     "books": [b["id"] for b in rs["books"]],
+                     "index": {"state": state, "why": why, "chunks": m.get("chunks"),
+                               "built_at": m.get("built_at")}})
+    out({"success": True, "rules_home": ri.rules_home(), "rulesets": rows})
+
+
+def cmd_build_index(args):
+    rid = ri.canonical_ruleset(args.ruleset)
+    m = _rules_call(ri.build_index, rid, rebuild=bool(getattr(args, "rebuild", False)))
+    out({"success": True, "ruleset": rid, "index": ri.index_dir(rid), "manifest": m})
+
+
+def cmd_search_rules(args):
+    query = " ".join((args.terms or []) + ([args.query] if args.query else [])).strip()
+    if not query:
+        fail("search-rules needs a query: search-rules \"can I add DEX to sling damage\"")
+    rid, source = _rules_ruleset(args)
+    hits, mode, why = _rules_call(ri.search_with_mode, query, rid, limit=args.limit or 5,
+                                  book=args.book)
+    res = {"success": True, "ruleset": rid, "ruleset_from": source, "query": query,
+           "mode": mode, "count": len(hits), "results": hits}
+    if why:
+        res["note"] = (f"keyword-only search ({why}). Paraphrases match less well: "
+                       "search the rule's own words, or get-passage a hit's id.")
+    out(res)
+
+
+def cmd_ingest_book(args):
+    """An owner's PDF into their own rules home: extract, add the book to an
+    owned ruleset, build its index. --check shows the section tree and writes
+    nothing. The text never leaves this machine."""
+    import pdf_ingest
+    pdf = os.path.expanduser(args.pdf)
+    if not os.path.isfile(pdf):
+        fail(f"No such PDF: {pdf}")
+    r = _rules_call(pdf_ingest.ingest_book, pdf, args.book_id, args.title or args.book_id,
+                    args.ruleset, skeleton=args.skeleton, check=bool(args.check))
+    if r.get("check"):
+        # The section tree is for the owner's eyes: headings and pages, no text.
+        r["sections"] = r["sections"][: args.show or 80]
+    else:
+        r.pop("sections", None)
+    out({"success": True, **r})
+
+
+def cmd_get_skeleton(args):
+    """The bare bones of the active ruleset and where the detail lives. Load it
+    once at session start; drill down with get-passage or search-rules."""
+    rid, source = _rules_ruleset(args)
+    sk = _rules_call(ri.resolve_skeleton, rid)
+    out({"success": True, "ruleset": rid, "ruleset_from": source,
+         "skeleton": sk["skeleton"], "borrowed": sk["borrowed"],
+         "entries": sk["entries"], "text": ri.render_skeleton(sk)})
+
+
+def cmd_get_passage(args):
+    rid, source = _rules_ruleset(args)
+    p = _rules_call(ri.get_passage, args.id, rid)
+    out({"success": True, "ruleset": rid, "ruleset_from": source, "passage": p})
+
+
+# Pacing. A game that has stopped rolling dice has usually stopped being a game,
+# and the drift is gradual enough that no written rule catches it: one scene in a
+# room is fine, the second is justified by the first, the third is a
+# continuation. Nothing is wrong at any single step and nobody has rolled for
+# forty minutes.
+#
+# The data was always in the journal. Every event carries a type, so a run of
+# talking scenes with no skill-roll or combat between them is the signal.
+PACING_WARN_AT = 3
+PACING_PHYSICAL = {"skill-roll", "combat"}
+# Bookkeeping is not a scene and must not inflate the streak, or every session
+# boundary would read as drift.
+PACING_IGNORED = {"gm-note", "session-start", "session-end"}
+
+
+def pacing_streak(events):
+    """How many scenes have run, most recent first, since anything was rolled.
+
+    Counts only what happened at the table: `played` and `reported` events.
+    Offscreen beats are world movement, not scenes.
+    """
+    streak = 0
+    for e in reversed(list(events)):
+        if (e.get("visibility") or "played") not in ("played", "reported"):
+            continue
+        kind = e.get("type")
+        if kind in PACING_IGNORED:
+            continue
+        if kind in PACING_PHYSICAL:
+            break
+        streak += 1
+    return streak
+
+
+# The companion signal, and it measures something the streak above cannot see:
+# whether the player character is doing anything or merely attending.
+#
+# A scene with three or more NPCs in it is a committee. Rolls keep happening in
+# a committee -- they are just rolls to persuade somebody -- so the dice do not
+# redeem it, and the PC quietly becomes a courier of narrative between people
+# who hold all the insights.
+COMMITTEE_AT = 3
+COMMITTEE_CAST = 3
+
+
+def committee_streak(events):
+    """Consecutive recent scenes with a cast of three or more.
+
+    Counts what happened at the table, same as pacing_streak. Bookkeeping is
+    skipped; a scene with a small cast breaks the run.
+    """
+    streak = 0
+    for e in reversed(list(events)):
+        if (e.get("visibility") or "played") not in ("played", "reported"):
+            continue
+        if e.get("type") in PACING_IGNORED:
+            continue
+        if len(e.get("who") or []) >= COMMITTEE_CAST:
+            streak += 1
+        else:
+            break
+    return streak
+
+
+def committee_warning(streak):
+    """The nudge. Asks the question rather than naming the fault."""
+    if streak < COMMITTEE_AT:
+        return None
+    return (f"{streak} scenes in a row with three or more NPCs present. Ask "
+            "what the player character can do here that nobody else in the "
+            "room can -- and if the answer is 'walk to the next room', cut.")
+
+
+def pacing_warning(streak):
+    """The nudge, or None. Says what to do rather than what went wrong."""
+    if streak < PACING_WARN_AT:
+        return None
+    return (f"{streak} scenes since anything was rolled. Consider cutting to "
+            "something physical, with jeopardy, happening to somebody they "
+            "care about -- a scene where nothing can go wrong is a summary, "
+            "not a scene.")
+
+
 def cmd_get_context(args):
     """Everything needed to resume a campaign: campaign state, PCs (full sheets),
     NPCs (names), locations, factions, active encounters, recent events."""
@@ -5206,7 +5646,8 @@ def cmd_get_context(args):
                             "myth-session-number", "myth-time-index"])
         if not camp:
             fail(f"No campaign '{args.campaign}'")
-        camp.setdefault("myth-system", "mythras")
+        camp["myth-system"] = ri.canonical_ruleset(camp.get("myth-system"))
+        camp["ruleset"] = camp["myth-system"]
 
         def members(entity_type, extra=""):
             return _fetch(driver, f'''
@@ -5223,8 +5664,15 @@ def cmd_get_context(args):
               $c isa myth-character, has id $i, has name $n,
                  has myth-char-type $t, has myth-status $s;
             fetch {{ "id": $i, "name": $n, "type": $t, "status": $s }};''')
+        if _current_storyline():
+            for row in chars:
+                temporal = _get_entity(driver, "myth-character", row["id"], ["myth-status"])
+                row["status"] = temporal.get("myth-status") if temporal else row["status"]
         compact = getattr(args, "compact", False)
         active_pcs = [r for r in chars if r["type"] == "pc" and r["status"] == "active"]
+        if _current_storyline():
+            selected_ids = set(st.csv(_current_storyline().get("myth-played-pcs")))
+            active_pcs = [r for r in active_pcs if r["id"] in selected_ids]
         if compact:
             pcs = [_combat_card(_load_character(driver, r["id"])) for r in active_pcs]
         else:
@@ -5241,8 +5689,9 @@ def cmd_get_context(args):
                   (located: $c, location: $l) isa myth-presence;
                   $l has id $li, has name $ln;
                 fetch {{ "id": $li, "name": $ln }};""")
-            card["location"] = rows[0]["id"] if rows else None
-            card["location_name"] = rows[0]["name"] if rows else None
+            location = _location_at(driver, card["id"])
+            card["location"] = location["id"] if location else None
+            card["location_name"] = location["name"] if location else None
         # Only NPCs still in play. Without the status filter every NPC ever
         # spawned -- the dead, the one-scene guards -- stays in the save file
         # for good, which is both a token leak and a canon-confusion source.
@@ -5269,6 +5718,15 @@ def cmd_get_context(args):
               $e isa myth-encounter, has id $i, has name $n, has myth-encounter-status $s;
             fetch {{ "id": $i, "name": $n, "status": $s }};''')
 
+        if _current_storyline():
+            scoped = _current_storyline()
+            kept = []
+            for encounter in encounters:
+                meta = _storyline_store.raw_get(driver, "myth-encounter", encounter["id"],
+                                                ["myth-storyline-id", "myth-time-index"]) or {}
+                if meta.get("myth-storyline-id") in (None, scoped["id"]) and st.at_or_before(meta.get("myth-time-index"), scoped["myth-time-index"]):
+                    kept.append(encounter)
+            encounters = kept
         events = _fetch(driver, f'''
             match
               $camp isa myth-campaign, has id "{escape_string(args.campaign)}";
@@ -5282,6 +5740,7 @@ def cmd_get_context(args):
                      "session": $sn{_optf(driver,
                          ("myth-event-visibility", "vis", "visibility"),
                          ("myth-canon-status", "cs", "canon"))} }};''')
+        events = _scope_events(driver, events, args.campaign)
         participants = _event_participants(driver, args.campaign)
         recent_n = 5 if compact else 15
         # Bookkeeping notes are not play. Three of the last five events were GM
@@ -5293,6 +5752,18 @@ def cmd_get_context(args):
         offscreen = [e for e in wt.filter_log(events, visibility="offscreen")
                      if (e.get("session") or 0) >= (camp.get("myth-session-number") or 0) - 1]
         offscreen = sorted(offscreen, key=lambda r: str(r["at"]))[-5:]
+        # Pacing: surfaced here because this is what a GM loads at the start of
+        # a session and again mid-play.
+        ordered = sorted(events, key=lambda r: str(r["at"]))
+        for e in ordered:
+            e.setdefault("who", [n for _, n in participants.get(e["id"], [])])
+        streak = pacing_streak(ordered)
+        committee = committee_streak(ordered)
+        pacing = {"scenes_since_a_roll": streak,
+                  "warning": pacing_warning(streak),
+                  "committee_scenes": committee,
+                  "committee_warning": committee_warning(committee)}
+
         # Whose scene was this. The cheapest guard in the system against
         # attributing one crew's history to another.
         for e in recent:
@@ -5316,7 +5787,8 @@ def cmd_get_context(args):
                   "npcs": npcs, "locations": members("myth-location"),
                   "factions": members("myth-faction"),
                   "encounters": [e for e in encounters if e["status"] == "active"],
-                  "recent_events": recent}
+                  "recent_events": recent,
+                  "pacing": pacing}
         if former:
             result["former_player_characters"] = former
         if offscreen:
@@ -5355,6 +5827,10 @@ def cmd_get_context(args):
                  "staging": eng.beat_staging(b, pc_places, pc_ids)}
                 for b in eng.due_beats(pending, now, clocks)]
 
+        # Prepared adventures within the players' reach: what to pitch first,
+        # and what may start the moment they step into it.
+        result["templates"] = _templates_near(driver, args.campaign)
+
         # The lore index is a big static block. In compact mode skip it
         # entirely (use list-lore on demand); only emit it for full context.
         if not compact:
@@ -5390,6 +5866,7 @@ def cmd_import_campaign(args):
 # also removes the relations they play a role in, since a relation with no
 # remaining roleplayers does not survive.
 CAMPAIGN_MEMBER_TYPES = [
+    "myth-storyline",
     "myth-game-event", "myth-encounter", "myth-beat", "myth-agenda", "myth-fact",
     "myth-lore", "myth-character", "myth-creature-template", "myth-location",
     "myth-faction",
@@ -5456,6 +5933,8 @@ ALIASES = {
     "brief":             {"--character": "id"},
     "roll-skill":        {"--character": "id"},
     "apply-damage":      {"--character": "id"},
+    "award-experience":  {"--character": "id"},
+    "improve-skill":     {"--character": "id"},
     "heal":              {"--character": "id"},
     "move-character":    {"--character": "id", "--to": "location"},
     "character-view":    {"--character": "id"},
@@ -5497,6 +5976,10 @@ NEEDS_CAMPAIGN = {
     "add-beat", "list-beats", "fire-beat", "tick", "add-fact", "list-facts",
     "get-fact", "establish-fact", "who-knows", "character-view", "supersede-fact",
     "cascade", "check-consistency", "get-log", "get-context", "export-campaign",
+    # forecast and timeline were the only campaign-scoped commands that still
+    # demanded --campaign, so `gm timeline` errored where every neighbour
+    # defaulted. Their help already promised the default.
+    "forecast", "timeline",
     "delete-campaign", "start-encounter",
 }
 
@@ -5544,6 +6027,17 @@ def _resolve_aliases(args):
             fail("--%s and its alias were both given and they disagree: %r vs %r"
                  % (canonical, current, val))
         setattr(args, canonical, val)
+    # --system is the pre-1.3 name of --ruleset, and its values (mythras,
+    # classic-fantasy) are the old names of rulesets. Fold both onto one
+    # canonical ruleset id so every command sees the same thing.
+    if hasattr(args, "system") or hasattr(args, "ruleset"):
+        given = getattr(args, "ruleset", None) or getattr(args, "system", None)
+        if given:
+            canon = ri.canonical_ruleset(given)
+            if hasattr(args, "system"):
+                args.system = canon
+            if hasattr(args, "ruleset"):
+                args.ruleset = canon
 
 
 CAMPAIGN_LIST_QUERY = (
@@ -5582,9 +6076,9 @@ def build_parser():
     s.add_argument("--name", required=True)
     s.add_argument("--description")
     s.add_argument("--game-date")
-    s.add_argument("--system", default="mythras",
-                   choices=["mythras", "classic-fantasy"],
-                   help="ruleset for this campaign (default: mythras)")
+    s.add_argument("--ruleset", help="ruleset for this campaign: see list-rulesets "
+                                     "(default: mythras-imperative)")
+    s.add_argument("--system", help="old name for --ruleset (mythras, classic-fantasy)")
 
     s = sub.add_parser("get-campaign")
     s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
@@ -5601,7 +6095,8 @@ def build_parser():
     s.add_argument("--name")
     s.add_argument("--description", help="the premise; get-context loads this every session")
     s.add_argument("--narrative", help="long-form notes (stored as content)")
-    s.add_argument("--system", choices=["mythras", "classic-fantasy"])
+    s.add_argument("--ruleset", help="the campaign's ruleset: see list-rulesets")
+    s.add_argument("--system", help="old name for --ruleset (mythras, classic-fantasy)")
     s.add_argument("--game-date", help="prose date shown at the top of the save")
     s.add_argument("--session-number", type=int)
     s.add_argument("--session", type=int, dest="session",
@@ -5651,10 +6146,15 @@ def build_parser():
     sub.add_parser("list-campaigns")
 
     s = sub.add_parser("create-character")
-    s.add_argument("--campaign")
+    s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--name", required=True)
     s.add_argument("--type", default="pc", choices=["pc", "npc", "creature"])
-    s.add_argument("--species", default="avian",
+    # `humanoid` is the baseline body plan, not `avian`. This engine was
+    # written for Veilwrack, a sky realm of winged Alar, so its body plan
+    # became everyone's default -- and every other campaign produced winged
+    # characters unless the GM remembered the flag. The sheet is valid, just
+    # wrong, so nothing complains. A setting that wants wings asks for them.
+    s.add_argument("--species", default="humanoid",
                    choices=["avian", "humanoid", "winged-quadruped"])
     s.add_argument("--stats", help='JSON {"STR":11,...}')
     s.add_argument("--roll", action="store_true")
@@ -5694,7 +6194,7 @@ def build_parser():
     s.add_argument("--file", required=True,
                    help="JSON file: a sheet object or list of sheets "
                         "(stats/skills as list-of-dicts or flat dicts)")
-    s.add_argument("--campaign")
+    s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--type", default="pc", choices=["pc", "npc", "creature"])
 
     s = sub.add_parser("export-characters",
@@ -5710,7 +6210,7 @@ def build_parser():
 
     s = sub.add_parser("list-locations",
                        help="The gazetteer index, and which places can be staged")
-    s.add_argument("--campaign")
+    s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
 
     s = sub.add_parser("brief",
                        help="How to play a person or a place. Read it before they speak, or before you describe it.")
@@ -5744,6 +6244,26 @@ def build_parser():
     s.add_argument("--powers", help="JSON list of powers, e.g. "
                    "[{\"name\": \"Berserk\", \"rule\": \"magic/powers/berserk\"}]. "
                    "Powers carry everything the CFI spell list has no entry for")
+
+    s = sub.add_parser("award-experience",
+                       help="Add experience rolls to a character (1-3 per "
+                            "session at a natural break point)")
+    s.add_argument("--id", required=True)
+    s.add_argument("--rolls", type=int,
+                   help="how many to add; accumulates, default 1")
+
+    s = sub.add_parser("improve-skill",
+                       help="Spend an experience roll: 1d100+INT vs the skill, "
+                            ">= gains 1d4+1%%, below gains +1%%")
+    s.add_argument("--id", required=True)
+    s.add_argument("--skill", required=True,
+                   help="skill, combat style or passion; partial names resolve")
+    s.add_argument("--roll", type=int,
+                   help="use this d100 instead of rolling, for a table that "
+                        "rolls its own dice")
+    s.add_argument("--fumbled", action="store_true",
+                   help="take the free +1%% for a skill fumbled in play; costs "
+                        "no experience roll and makes no check")
 
     s = sub.add_parser("apply-damage")
     s.add_argument("--id", required=True)
@@ -5861,10 +6381,15 @@ def build_parser():
     s.add_argument("--narrative")
 
     s = sub.add_parser("add-template")
-    s.add_argument("--campaign")
+    s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--name", required=True)
     s.add_argument("--stats", required=True)
-    s.add_argument("--species", default="avian",
+    # `humanoid` is the baseline body plan, not `avian`. This engine was
+    # written for Veilwrack, a sky realm of winged Alar, so its body plan
+    # became everyone's default -- and every other campaign produced winged
+    # characters unless the GM remembered the flag. The sheet is valid, just
+    # wrong, so nothing complains. A setting that wants wings asks for them.
+    s.add_argument("--species", default="humanoid",
                    choices=["avian", "humanoid", "winged-quadruped"])
     s.add_argument("--skills")
     s.add_argument("--combat-styles")
@@ -5876,7 +6401,7 @@ def build_parser():
     s = sub.add_parser("spawn")
     s.add_argument("--template", required=True)
     s.add_argument("--name", required=True)
-    s.add_argument("--campaign")
+    s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
 
     s = sub.add_parser("move-character")
     s.add_argument("--id", required=True)
@@ -5908,6 +6433,7 @@ def build_parser():
                                "story order rather than wall-clock order.")
 
     s = sub.add_parser("update-event", help="Amend an already-logged event in place")
+    s.add_argument("--when", help="actual game date for temporal journal backfill")
     s.add_argument("--id", required=True)
     s.add_argument("--summary", help="one-line summary; also rewrites the name")
     s.add_argument("--narrative", help="full account (stored in content)")
@@ -5920,6 +6446,10 @@ def build_parser():
                    help="where the camera was; default played. offscreen = the party was not there and learns of it only through consequences")
     s.add_argument("--involves",
                    help="comma-separated entity ids to link (existing links kept)")
+    s.add_argument("--at", help="ISO timestamp (YYYY-MM-DDTHH:MM:SS) to move the "
+                               "event to. created-at is second-granular, so events "
+                               "logged in one batch tie and get-log returns them in "
+                               "arbitrary order; this is how story order is restored")
 
     s = sub.add_parser("add-lore", help="Add a worldbuilding lore entry to a campaign")
     s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
@@ -5955,7 +6485,8 @@ def build_parser():
     # --- Living world (agendas, clocks, beats) ---
     s = sub.add_parser("add-agenda",
                        help="Create a goal held by an NPC or faction, with a progress clock")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--holder", required=True,
                    help="character or faction id that wants this")
     s.add_argument("--title", required=True)
@@ -5972,7 +6503,8 @@ def build_parser():
                    help="how they pursue it, and what would change their mind")
 
     s = sub.add_parser("list-agendas", help="Who wants what, and how close they are")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--holder")
     s.add_argument("--status")
     s.add_argument("--compact", action="store_true")
@@ -6008,7 +6540,8 @@ def build_parser():
 
     s = sub.add_parser("add-beat",
                        help="Schedule the next concrete thing an agenda produces")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--agenda", required=True)
     s.add_argument("--title", required=True)
     s.add_argument("--when", help="time key, e.g. 'd-3/night' (day/watch)")
@@ -6030,7 +6563,8 @@ def build_parser():
                         "(fact ids); advances (agenda-id:N); thwarts (agenda ids)")
 
     s = sub.add_parser("list-beats", help="What is about to happen, and where")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--pending", action="store_true")
     s.add_argument("--due", action="store_true", help="only beats already triggered")
     s.add_argument("--at", help="filter by location id")
@@ -6086,26 +6620,31 @@ def build_parser():
 
     s = sub.add_parser("timeline",
                        help="Where the projection expects everybody to be, watch by watch")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--all", action="store_true", help="include past watches")
 
     s = sub.add_parser("sync-arc",
                        help="Reconcile the campaign's beats to an arc document")
     s.add_argument("--file", required=True, help="the arc markdown file")
-    s.add_argument("--campaign")
+    s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--dry-run", action="store_true",
                    help="show the diff, change nothing")
 
     s = sub.add_parser("forecast",
                        help="The canonical thread: what happens if nobody interferes")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--all", action="store_true",
                    help="include beats already in the past")
 
     s = sub.add_parser("tick",
                        help="Advance world time; report what came due, onscreen or off")
-    s.add_argument("--campaign", required=True)
-    s.add_argument("--to", required=True, help="time key, e.g. 'd-2/dawn'")
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
+    group = s.add_mutually_exclusive_group(required=True)
+    group.add_argument("--to", help="time key, e.g. 'd-2/dawn'")
+    group.add_argument("--minutes", type=int, help="advance the selected storyline by minutes")
     s.add_argument("--set-date", dest="set_date",
                    help="also update the campaign's prose game-date")
     s.add_argument("--rewind", action="store_true",
@@ -6114,7 +6653,8 @@ def build_parser():
     # --- Epistemics (facts, knowledge, reconciliation) ---
     s = sub.add_parser("add-fact",
                        help="Record one proposition about the world")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--statement", required=True,
                    help="the proposition, e.g. 'Santo carved Emmeralda'")
     s.add_argument("--title", help="short label (defaults to the statement)")
@@ -6137,7 +6677,8 @@ def build_parser():
                    help="source for --learned-by")
 
     s = sub.add_parser("list-facts", help="The fact graph: what is true, and who knows")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--status")
     s.add_argument("--truth")
     s.add_argument("--about", help="filter to facts about this entity id")
@@ -6190,12 +6731,14 @@ def build_parser():
     s.add_argument("--fact", required=True)
 
     s = sub.add_parser("who-knows", help="Everyone who holds a given fact")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--fact", required=True)
 
     s = sub.add_parser("character-view",
                        help="What one character can legitimately act on")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--id", required=True)
     s.add_argument("--compact", action="store_true")
 
@@ -6215,7 +6758,8 @@ def build_parser():
 
     s = sub.add_parser("cascade",
                        help="Re-settle intentions and futures without moving time")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
 
     s = sub.add_parser("require-fact",
                        help="Gate an agenda on its holder knowing something")
@@ -6224,7 +6768,8 @@ def build_parser():
 
     s = sub.add_parser("check-consistency",
                        help="Reconcile knowledge against facts, agendas and the clock")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
 
     # --- Provisioning (no campaign; safe to run on session start) ---
     s = sub.add_parser("init-db",
@@ -6255,17 +6800,16 @@ def build_parser():
 
     # --- Rules graph (global, faceted) ---
     s = sub.add_parser("load-rules",
-                       help="(Re)build the rules graph for one system from <dir>/*.md")
+                       help="(Re)build the curated graph (skeleton + our powers) for one ruleset")
     s.add_argument("--dir", help="rules directory (default: skill's rules/)")
-    s.add_argument("--system", default="mythras",
-                   choices=["mythras", "classic-fantasy"],
-                   help="only load/replace pieces of this ruleset (default: mythras)")
+    s.add_argument("--ruleset", help="the ruleset to load (default: mythras-imperative)")
+    s.add_argument("--system", help="old name for --ruleset")
 
     s = sub.add_parser("list-rules",
                        help="Lean rule index (id/title/domain/topic); the orientation TOC")
     s.add_argument("--category")
-    s.add_argument("--system", choices=["mythras", "classic-fantasy"],
-                   help="restrict to one ruleset (default: all)")
+    s.add_argument("--ruleset", help="restrict to one ruleset (default: all)")
+    s.add_argument("--system", help="old name for --ruleset")
     s.add_argument("--facets", action="store_true",
                    help="include each piece's facet tags (heavier output)")
     s.add_argument("--dim", help="filter by facet dimension (with --value)")
@@ -6284,8 +6828,8 @@ def build_parser():
                        help="Live faceted fetch: --facet dim=value (repeatable)")
     s.add_argument("--facet", action="append",
                    help="dim=value; repeat to AND/rank across facets")
-    s.add_argument("--system", choices=["mythras", "classic-fantasy"],
-                   help="restrict to one ruleset (default: all)")
+    s.add_argument("--ruleset", help="restrict to one ruleset (default: all)")
+    s.add_argument("--system", help="old name for --ruleset")
     s.add_argument("--linked", action="store_true",
                    help="append one hop of myth-rule-link neighbours")
     s.add_argument("--limit", type=int, default=0,
@@ -6294,6 +6838,45 @@ def build_parser():
                    help="any (default): rules matching at least one facet, "
                         "ranked by how many they hit. all: only rules "
                         "carrying every facet asked for")
+
+    # --- Rules index (full text, per ruleset) ---
+    s = sub.add_parser("list-rulesets",
+                       help="Shipped and owned rulesets, their books, and index state")
+
+    s = sub.add_parser("build-index",
+                       help="Build or refresh one ruleset's search index")
+    s.add_argument("--ruleset", required=True)
+    s.add_argument("--rebuild", action="store_true",
+                   help="rebuild even if the index is current")
+
+    s = sub.add_parser("search-rules",
+                       help="Search a ruleset's full text by keyword and meaning; "
+                            "cited snippets (default: the campaign's ruleset)")
+    s.add_argument("terms", nargs="*", default=[], help="the question, in plain words")
+    s.add_argument("--query", help="the question (alternative to positional words)")
+    s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
+    s.add_argument("--limit", type=int, default=5)
+    s.add_argument("--book", help="only this book id within the ruleset")
+
+    s = sub.add_parser("ingest-book",
+                       help="Index a rulebook PDF you own, locally, into an owned ruleset "
+                            "(needs: uv sync --extra ingest)")
+    s.add_argument("--pdf", required=True)
+    s.add_argument("--book-id", required=True, help="short id, e.g. classic-fantasy")
+    s.add_argument("--title", help="the book's title, used in citations")
+    s.add_argument("--ruleset", required=True, help="owned ruleset to add it to, e.g. cf")
+    s.add_argument("--skeleton", help="ORC skeleton a NEW ruleset borrows: cfi or mythras-imperative")
+    s.add_argument("--check", action="store_true",
+                   help="show the section tree and chunk count; write nothing")
+    s.add_argument("--show", type=int, default=80, help="sections to list with --check")
+
+    s = sub.add_parser("get-skeleton",
+                       help="The ruleset's bare bones and where to look; load once per session")
+    s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
+
+    s = sub.add_parser("get-passage", help="Full text of one search result, with its citation")
+    s.add_argument("--id", required=True)
+    s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
 
     s = sub.add_parser("get-log")
     s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
@@ -6337,7 +6920,8 @@ def build_parser():
 
     s = sub.add_parser("delete-campaign",
                        help="Permanently delete a campaign and everything in it")
-    s.add_argument("--campaign", required=True)
+    s.add_argument("--campaign", required=True,
+                   help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--yes", action="store_true",
                    help="required; without it the command reports what would be lost and stops")
 
@@ -6347,6 +6931,9 @@ def build_parser():
         for action in parser_._actions:
             if "--campaign" in action.option_strings:
                 action.required = False
+    at.add_parsers(sub)
+    tt.add_parsers(sub)
+    st.add_parsers(sub)
     _install_aliases(sub)
     return p
 
@@ -6354,6 +6941,11 @@ def build_parser():
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    # Unconditional on purpose. Gating this on the command name shipped once and
+    # silently handed campaign=None to six commands that take an optional
+    # --campaign -- escape_string(None) is "", so they matched no campaign and
+    # answered emptily instead of erroring, and Store.select bailed out before
+    # the storyline guard could refuse.
     if hasattr(args, "campaign"):
         args.campaign = resolve_campaign(args.campaign)
     if not args.command:
@@ -6372,6 +6964,10 @@ def main():
         fail(f"Unknown command: {args.command}")
     fn(args)
 
+
+at.install(globals())
+tt.install(globals())
+st.install(globals())
 
 if __name__ == "__main__":
     main()

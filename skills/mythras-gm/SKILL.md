@@ -27,10 +27,42 @@ continue campaign, mythras, gamesmaster, novelize campaign, write novel
 ## CLI
 
 ```bash
-CLI="${CLAUDE_PLUGIN_ROOT}/skills/mythras-gm/mythras_gm.py"
-PRJ="${CLAUDE_PLUGIN_ROOT}/skills/mythras-gm"
-uv run -q --project "$PRJ" python "$CLI" <command> [args]
+uv run -q --project "$GM" python "$GM/mythras_gm.py" <command> [args]
 ```
+
+**Where `$GM` comes from**, in this order: the session-start hook's ready line
+names the engine's absolute path outright — use that. Failing that (the hook has
+not been trusted yet, or you are reading this skill standalone), it is the
+directory you loaded this `SKILL.md` from. Do not reach for a plugin-root
+environment variable: your host sets one for hook commands only, never in your
+shell, so in a skill it expands to nothing and every command below runs against
+a path that does not exist.
+
+**If this session has no ready line at all, do not start playing.** Its absence
+means the preflight never ran — and on Codex that most often means the user has
+not yet approved the plugin's startup check, so there is no database and nothing
+you do will be saved. Run `doctor` first; it is read-only and changes nothing.
+If it does not come back `Ready.`, follow the **`mythras-setup`** skill and say
+what is wrong in plain words. A session with no save file reads exactly like one
+that has it, right up to the moment the player comes back and finds the whole
+evening gone.
+
+## Parallel protagonists
+
+Read [STORYLINES.md](STORYLINES.md) when PCs are played at different dates.
+Use `--pc PC_ID` or `--storyline NAME/ID` consistently for context, tick, scenes,
+knowledge, encounters and journal calls. Each storyline owns its clock and arc;
+the campaign clock is only the high-water mark. Never rewind it to switch PCs.
+`get-context` returns the selected scene/date and only its party. `tick --minutes`
+tracks short spell durations. Use `add-timed-effect`, `dismiss-effect` and
+`rest-character` for timed effects and explicit recovery; Luck does not reset
+through rest. Unscoped ambiguous play commands refuse rather than guess.
+
+Every storyline, even a lone PC's, has a **saga line** and is played as a chain
+of **adventures** (`set-saga`, `add-adventure`, `update-adventure`,
+`list-adventures`). Each adventure is pitched, chosen, prepared, played and
+concluded, then followed by downtime. `fixed-history` shows what other clocks
+have already made true. See STORYLINES.md, "Sagas and adventures".
 
 ## Before you narrate one line
 
@@ -87,8 +119,9 @@ instead of silently creating an unreachable orphan.
 4. **Do NOT preload the rules.** The CLI adjudicates every roll deterministically
    (`roll-skill`, `roll-opposed`, `resolve-attack`...), so you rarely need the
    prose at all. When a situation needs a rule the engine doesn't fully encode,
-   fetch only the relevant pieces from the rules graph (see below) -- never read
-   `rules/*.md` wholesale into context.
+   load the skeleton once (`get-skeleton`) and search the ruleset
+   (`search-rules`) for the rest (see below) -- never read rulebooks wholesale
+   into context.
 5. Recap the situation in 2-4 sentences, then play.
 
 ## Context discipline (load lazily -- keep the window small)
@@ -101,26 +134,33 @@ Every token you load is re-sent on every turn. Load the minimum:
   state (HP per location, fatigue, luck, AP, damage mod, combat styles).
 - **Skills are looked up by the CLI.** `roll-skill --id X --skill Perception`
   reads the value from the DB, so you do not need the skills dict in context.
-- **Rules on demand via the graph.** Compose the current situation into facets
-  and fetch just those pieces:
-  - `list-rules` -- the lean index (id/title/domain/topic/kind) for orientation;
-    skim once if needed. Prefer `query-rules` over loading this; add `--facets`
-    only if you actually need the tag lists (heavier), or `--category <domain>`
-    to narrow it.
+- **Rules: the skeleton once, then search.** Every campaign names a ruleset
+  (`get-campaign` shows it; `cfi` for Classic Fantasy Imperative,
+  `mythras-imperative` by default, or an owned one such as `cf`). Every lookup
+  is scoped to it.
+  - `get-skeleton` -- **load once at session start.** About a page and a half:
+    each part of the rules in a line or two, which engine command already
+    resolves it, and where the detail lives. An owned ruleset borrows the ORC
+    skeleton and its pointers become searches of the owner's own books.
+  - `search-rules "<question in plain words>"` -- keyword and meaning at once
+    over the full text of the ruleset's books; five cited snippets. Exact names
+    ("Weapon Precision") and questions ("can I add DEX to sling damage") both work.
+    If the models cannot load (offline on the first run, no onnxruntime for the
+    platform) or the index is held by another process, it answers by keyword
+    alone and says so (`"mode": "keyword"` and a `note`): use the rule's own
+    words then. `MYTHRAS_RULES_SEARCH=keyword` forces it.
+  - `get-passage --id <id>` -- the whole section behind a result or a skeleton
+    pointer.
   - `query-rules --facet dim=value [--facet ...] [--match any|all] [--linked]`
-    -- the live fetch. Dims: `phase action effect weapon trigger body severity
-    condition magic-system stat kind`. **Matching is `any` by default**, ranked
-    by how many facets a rule hits; `--match all` requires every one.
-    `--linked` appends one hop of related pieces. A misspelt dim or value is an
-    error naming the valid ones -- `effect=bypass-armour` used to return an
-    empty success, which reads exactly like a settled question.
-  - `list-facets [--dim <d>]` -- the vocabulary, when you are not sure of a
-    spelling.
-  - `get-rule --id <domain>/<slug> [--linked]` -- one specific piece.
-  - e.g. impaling wingspear into a flying foe's wing:
-    `query-rules --facet effect=impale --facet condition=flying --facet body=avian --linked`
-  - For Classic Fantasy Imperative campaigns the CFI pieces live in the same
-    `rules/` tree and are selected with `--system classic-fantasy`. See USAGE.md.
+    -- the curated graph: skeleton entries and our own powers, by situation.
+    Dims: `phase action effect weapon trigger body severity condition
+    magic-system stat kind`. A misspelt dim or value is an error naming the
+    valid ones.
+  - `get-rule --id <id>` -- one curated piece (`magic/powers/*`). Ids retired in
+    v1.3.0 (`magic/cfi/spell-fireball`, `magic/power-life-support`) still
+    answer, with the SRD passage that replaced them.
+  - `list-rulesets` -- what is installed and built. Owned books are added with
+    `ingest-book` on the owner's machine; see USAGE.md.
 - **`get-log --campaign <id> --limit N [--session N] [--full]`** when you need
   more history than the recent events in context (default 15). **`--full` adds
   the event title and the narrative** -- the verbatim dialogue written with
@@ -128,8 +168,8 @@ Every token you load is re-sent on every turn. Load the minimum:
   unreachable through the CLI.
 - **For a heavy one-off lookup, dispatch a subagent so the big result never
   lands in play context.** Three exist, all read-only, all with bounded output:
-  - **`rules-lookup`** -- one ruling out of the faceted graph. Returns
-    RULING / BECAUSE / SOURCE, or `NOT FOUND` with what it tried.
+  - **`rules-lookup`** -- one ruling out of the campaign's ruleset. Returns
+    RULING / BECAUSE / SOURCE (a citation), or `NOT FOUND` with what it tried.
   - **`setting-lookup`** -- what is already canon about a place, faction or
     custom, before you invent a second version of it at the table. Returns
     ANSWER / CANON, or `NOT ESTABLISHED` with what an invention would have to
@@ -140,6 +180,21 @@ Every token you load is re-sent on every turn. Load the minimum:
 
   Each of them says so when it finds nothing, rather than returning an empty
   success -- which is the failure that made them worth having.
+
+## Preparing or rebuilding an adventure
+
+Read [BRAINSTORMING.md](BRAINSTORMING.md) for proposals, then
+[SCENARIO.md](SCENARIO.md) after the player selects a premise. Briefly interview
+them about desired activities and tone, reusing answers already given. Prepare
+the active antagonist, motivating stake, credible peril, cast intentions and
+knowledge, possible three-act development and concrete playable situations.
+[CONSEQUENCES.md](CONSEQUENCES.md) governs operations and their outcomes.
+
+Use the readiness check before opening play. Persist through the current game's
+actual CLI and model; a pitch or clocks alone are insufficient. Hold play and
+the world clock during OOC design review. Give a spoiler walkthrough only when
+requested; otherwise preserve discoveries. These construction rules supersede
+older fixed-loss, villain-count and mandatory-sequence prescriptions.
 
 ## The world moves (agendas, clocks, beats)
 

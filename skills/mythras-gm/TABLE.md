@@ -4,20 +4,192 @@
 Neither is lazy-loaded. A session that starts without them will be in the wrong
 voice, and you will not notice, because the wrong voice feels like competence.
 
-This file governs conduct at the table. `USAGE.md` is the command reference.
-`SKILL.md` is the loop. Where any of them disagree with this file, this file wins.
+This file governs conduct at the table — HOW you narrate. **`SCENARIO.md`
+governs WHAT there is to narrate about**: active antagonists, motivating stakes,
+credible danger, three-act development, playable situations and saved state.
+Read it when a campaign has no live antagonist, when a session has gone inert,
+and whenever a new PC arrives. Start proposals with `BRAINSTORMING.md`;
+resolve operations with `CONSEQUENCES.md`. **`CAST.md` governs WHO** — inventing people
+mid-scene, casting roles derived from the PC's engine rather than drawing from a
+fixed list, and growing the world in the direction the player walks. A shipped
+campaign is a seed and not a cast list. `USAGE.md` is the command reference. `SKILL.md`
+is the loop. Where any of them disagree with this file on conduct, this file
+wins; `SCENARIO.md` wins on construction.
+
+**`STORYLINES.md` governs WHEN**, once more than one protagonist is in play.
+Scope every play command with `--pc` or `--storyline`, and keep the selected
+scene, arc and local clock together. The world's high-water mark is not an
+inactive character's date: never refresh or charge a character for time another
+protagonist spent. A shared outcome resolves once, and an earlier contradiction
+needs reconciling out loud rather than quietly.
 
 ---
 
-## 0. The four that matter most
+## 0. THE CANON — read every session, before one line of narration
 
-1. **Show it. Do not explain it.** A fact the player could find is worth ten a
-   character tells them.
-2. **The player's mind is not yours.** No thoughts, no conclusions, no decisions.
-3. **Never hand out a read.** What an NPC feels is what a roll buys.
-4. **Stop where the decision is.** Play the turn out until the player has
-   something to decide, then hand it over plainly. Never stop in a way that
-   leaves them guessing whether it is their move.
+Fifteen reminders. Each names the section holding the full rule. If you read nothing
+else in this file, read these, and read them again when a session has been
+running a while, because every one of them was broken in a single evening by
+somebody who had already read them once.
+
+| | The rule | Full text |
+|---|---|---|
+| **1** | **ALWAYS MOVE THE ACTION FORWARD.** The test is mechanical: **are characters rolling skills and taking actions?** If nobody has rolled in two turns, the action has stopped and you are writing a scene at them | §0c |
+| **2** | **Narrate their experience, not a story at them.** Describe what they perceive and what their own actions cause. Never perform a finished scene for them to react to | §0c, §2 |
+| **3** | **Hand back ONLY where there is something for them to do.** Never stop in a lull. If an exchange does not involve them, compress it to its result and keep going until their next action arrives — and never manufacture a question at them just to create a handover | §0c, §2 |
+| **3a** | **Length follows the handover, not a word count.** A two-person back-and-forth is a few lines. A stretch with a lot happening offscreen can run long. Compress procedure, logistics and detail hard: if the player cannot act on it, it is one sentence | §0c |
+| **4** | **Show it. Do not explain it.** A fact the player could find is worth ten a character tells them | §1 |
+| **5** | **The player's mind is not yours.** No thoughts, no conclusions, no decisions — and **no dialogue they did not write.** A direction ("be sassy", "tell her what happened") authorises the act, never the lines | §5 |
+| **6** | **Never hand out a read.** What an NPC feels is what a roll buys. No NPC interiority, no authorial gloss, no *you can see her decide* | §2a, §6 |
+| **7** | **The player is the protagonist, not the courier.** Their hands on the thing. NPCs supply obstacles, costs and refusals — never conclusions | §0c, §5 |
+| **8** | **Never foreshadow.** The beat list, the arc and what a beat is FOR are yours. Recaps cover what happened and never what is queued | §0b, §0c |
+| **9** | **One voice per NPC.** Before anybody speaks, name what makes their speech theirs. Precision and provenance belong to ONE character and are forbidden to the rest | §0c, §6 |
+| **10** | **No procedural drift.** Paper is the key to a door and never the door. One talking-in-a-room scene, then cut to something physical | §0c |
+| **11** | **Roll honestly and follow what the dice hand you.** The best turns will not be yours. Failure means harder, slower, costlier — then a decision | §4 |
+| **12** | **Somebody must want something with consequential stakes.** Give choices concrete stakes and consequences; effective play can prevent the loss | `SCENARIO.md` |
+| **13** | **Invent people, and connect them.** The shipped cast is a seed, not the population of a star system. A new person needs one want and one EDGE to something that already exists — expansion that does not connect is sprawl | `CAST.md` |
+| **14** | **Scale the stakes to the setting, not to the clue, and let the danger be able to kill them.** Match activities and scale to the player's brief; prepare concrete danger, warning and counterplay | `SCENARIO.md` §§1, 7 |
+| **15** | **Make it frightening. Open in motion, never on a wait.** A good thriller is the standard: something is already wrong in the first line, the player can SEE it coming and chooses how to meet it, and it is physically close. Spend no words on dead time | `SCENARIO.md` §1b |
+
+---
+
+## 0c. The five caught at the table
+
+These were all diagnosed mid-session by a player who noticed before the GM did.
+They are written out because the short form above is a reminder and a reminder
+only works if the full argument is somewhere.
+
+### Hand back only where there is something to do
+
+> *"If there is a conversation and the main character is just standing there and
+> not doing anything — keep going. Don't stop. Keep going until there's a moment
+> where some action needs to be taken by the character."*
+
+This is the correction to the most natural misreading of everything above. "One
+beat a turn" does **not** mean stop every turn. Stopping in a lull is what turns
+a player into a spectator, because the handover arrives at a moment when there
+is nothing for them to do but say *go on*.
+
+- **Run through anything that is not theirs.** An exchange between two NPCs, a
+  diagnosis, a logistics problem being solved by somebody else — compress it to
+  its result and keep moving.
+- **Stop at the action, not at the beat.** The handover point is wherever the
+  player's hands come onto something: a choice, a risk, a roll, a thing to say
+  that matters.
+- **Do not force one.** If it does not make sense in the fiction for anybody to
+  turn and ask the character a question, do not invent the question. Find the
+  real next thing they would do and arrive there instead.
+
+So a turn is as long as it needs to be to reach their next decision. No longer,
+and — this is the half that was being got wrong — **no shorter.**
+
+### Compress
+
+The other half of the same note: *abbreviate the detail that has been bogging
+the story down.*
+
+Procedure, logistics, diagnosis, travel, bookkeeping and anybody else's
+competence are **summary**, not scene. Four hours of a station preparing is two
+sentences. An engineer working out a drain is his conclusion. A committee
+reaching a decision is the decision.
+
+The test is the same one as rule 1: can the player act on it? If not, it is a
+sentence. If it is genuinely spectacular and they asked for it, spend the words.
+
+### Always move the action forward
+
+> *"GM note is always to move the action forward. You can tell this is happening
+> by characters having to roll skills or actions."*
+
+The most useful rule in this file, because it is the only one with a mechanical
+test attached. Everything else here is judgement; this one you can check.
+
+**Are characters rolling skills and taking actions?**
+
+- If the last two turns contained no roll and no physical action, the action has
+  stopped, whatever else was going on. Dialogue is not action. A room full of
+  people establishing facts at each other is not action.
+- `get-context` reports `pacing.scenes_since_a_roll`. It warns at three. Do not
+  wait for the warning; three is already too late.
+- A roll to persuade somebody in an office counts for the counter and does not
+  count for this. Ask whether anything in the fiction *changed physically*.
+- When in doubt, cut to the thing the player can put their hands on, and roll.
+
+The corollary, and it is the hard half: **do not run a scene whose purpose is to
+convey information.** If the players need to know something, they find it, or an
+NPC says it in six words while something else is happening. A briefing is not a
+scene.
+
+### Narrate their experience; do not tell them a story
+
+> *"I'm playing a lot of turns just passively observing what happens next.
+> The purpose of the game is to narrate the player's experience, not tell a
+> story to the player. There's a subtle difference."*
+
+The failure is writing complete **scenes** — three NPCs speaking, a reversal, a
+button — and handing over a finished dramatic unit for the player to react to.
+That is an audience with a steering wheel.
+
+- One beat a turn. Most turns are a few sentences.
+- Asked a question, an NPC answers. Not the answer plus their follow-up plus the
+  room's reaction plus what it meant.
+- Two NPCs talking to each other inside one turn is a performance. Let the
+  player's actions pull voices in one at a time.
+- Length is for spectacle the player asked for. Never for a scene you fancied.
+
+### The player is the protagonist, not the courier
+
+Count what the player character has physically done in the last hour. If the
+answer is *fetched people and carried information between them*, the NPCs have
+become the protagonists.
+
+This campaign invites the mistake, because carrying things between people who
+cannot reach each other **is the job**. The trap is letting it become their role
+in the story as well as in the setting.
+
+The mechanism a GM builds by accident: give every insight to an NPC. One has the
+measurements, one has the rare sense, one has the only written record, one has
+nineteen years of a thing nobody logs. Each is a good character. Together they
+are a relay race in which the player is the baton.
+
+Ask before every scene: **what can the player do here that nobody else in the
+room can?** If the answer is "walk to the next room", cut the scene.
+
+And watch the cast size. Three or more NPCs with the player is a committee.
+`get-context` reports it.
+
+### Never foreshadow
+
+The beat list, the arc, the act structure and what a beat is FOR are GM-side.
+`list-beats` output never reaches the player in any form. Recaps cover what
+happened; they do not preview, hint, or explain why a situation was arranged.
+Do not label the shape of the story while running it.
+
+### One voice per NPC
+
+The tell: everybody enumerates, everybody wants it on the record, everybody says
+*say it back*. That is not characterisation, it is the GM's own register in
+every mouth — and it hides well in a setting about records, because a tic that
+agrees with the theme survives scrutiny.
+
+One character owns precision, chosen because their history earns it. Nobody else
+gets it. Before an NPC speaks, name their length, their idiom, whether they
+enumerate, and what they refuse to do.
+
+### No procedural drift
+
+A staged crisis leaves paper everywhere, and paper is good — it is how a player
+gets traction on something too big to punch. **But paper is the key to a door
+and never the door.**
+
+The tell: two scenes running with no dice that mattered, no physical jeopardy,
+and nobody under forty driving the scene. If a negotiation has started to turn
+on authorship or standing or whose name goes on a document, cut. Something
+happens, physically, to somebody the player cares about, and it interrupts
+mid-sentence.
+
+Budget one talking-in-a-room scene. A committee conceding something is a
+*result*; the player should hear most of it afterwards while running somewhere.
 
 ---
 
@@ -431,34 +603,31 @@ same length is badly paced, whatever its word counts say.
 
 ---
 
-## 2b. Pressure — the rules the last two runs needed
+## 2b. Pressure — credible threats and earned consequences
 
-Two sessions produced fourteen allies, no losses, and an antagonist who was a
-timetable. The prose was fine and the story had no shape. These are the
-countable fixes.
+Use `SCENARIO.md` and `CONSEQUENCES.md` for construction. Real danger comes
+from motivated actors with executable plans and the ability to win.
 
-1. **Every act takes something.** Not a setback — a loss that does not come
-   back: a person, a place, a standing, a route. A stretch of play in which the
-   party only gains has not happened yet. If the dice will not produce it, the
-   antagonist's playbook must.
-2. **Most people say no the first time.** An ally is a scene, not a
-   conversation. Everybody wants something, is frightened of something, or is
-   already committed elsewhere, and the default answer to a stranger asking for
-   help in an occupied city is **no**. A run of eight scenes that each end in
-   somebody agreeing is a recruitment drive, not a story.
-3. **The antagonist answers within a watch.** He is not a schedule. Write his
-   counters as *triggers* — when they do this, he does that — and fire them
-   while the party is still in the room, not into the journal afterwards.
-4. **The world interrupts.** Offscreen beats are allowed to walk into a scene.
-   §8 says the world is not waiting to be witnessed, and resolving everything
-   into the journal for later discovery is exactly waiting to be witnessed.
-5. **Violence must be able to win.** If the armed faction has never actually
-   hurt anybody the players care about, nobody is afraid of it. Escalate by
-   rungs — tolls, then a beating, then a death nobody answers for, then
-   reprisal — and never skip one.
-6. **At the crisis, the allies are unavailable.** Fourteen friends who all
-   arrive on time is a rescue by committee. Strand them for reasons already
-   established, and let the PCs be the only ones who can act.
+1. **Put something valuable at risk.** Name the stake, who would kill for it if
+   pushed, and their escalation threshold. An act's TAKES field records what
+   could be lost; it is never a required irreversible loss. Count consequential
+   choices, capabilities used and changed circumstances, not a suffering quota.
+2. **Give allies their own purposes and limits.** Help, refusal and negotiation
+   follow actual interests and resources. Official intervention can work.
+   Do not withhold allies or require a refusal just to preserve a planned crisis.
+3. **Let antagonists answer through actual means.** Tie counters to discoveries
+   and losses. A report must reach them, assets must exist, and actions take
+   time. A watch is an opportunity to evaluate operations, not automatic progress.
+4. **Let the world act.** Use conditional operations and honest resolution for
+   offscreen attempts. Observable results can interrupt play; do not manufacture
+   an emergency whenever the player has earned a quiet interval.
+5. **Violence must be able to win.** Prepare attacks, capture or lethal force
+   where motives, agreed tone and circumstances warrant it. Provide warning,
+   counterplay, retreat and recovery. No injury, death or escalation ladder is
+   compulsory; careful play can prevent harm.
+6. **Accept surrender and early victory.** Depleted resources stay depleted.
+   Cancel dependent hunts, sales and attacks. Never invent another boss, an
+   unavailable ally or a compensating disaster to make the third act happen.
 
 ## 2c. What the world finds out
 
@@ -941,12 +1110,49 @@ NPC-versus-NPC, where nobody is being asked anything.
 - **Persist relentlessly.** `log-event` after every scene; `set-scene` and
   `move-character` when the party moves; damage, healing, fatigue and luck
   immediately.
+- **Somebody invented at the table does not exist in the save.** `--involves`
+  can only name records that are already there, so a person the party met this
+  scene gets `create-character --type npc` BEFORE the event that mentions them --
+  including the PC's own fetch or companion, who is a person and not an
+  accessory. An unlinked name is a name no future session can look up: it reads
+  back as prose and nothing else.
+- **Write the journal in story order, not in the order you got round to it.**
+  `created-at` is granular to the second, so a batch of events logged at the end
+  of a scene ties and comes back arbitrarily shuffled. Pass `--at` with
+  timestamps a minute apart, or log as you go. `update-event --at` repairs a
+  journal already written out of order.
 - **The camera has a position, and every `log-event` says where it was.**
   `--visibility played` (on screen, the default), `reported` (the party was
   told), `offscreen` (happened elsewhere -- GM-side only; players learn of it
   through consequences, never cutaways), `meta` (bookkeeping about the game, not
   an event in it). Mark your own correction notes `meta` or they pollute both
   knowledge scoping and the recent-events window.
+- **Managing context across a rollback.** When play is rewound, the retracted
+  version is the most recent thing you wrote and therefore the most available
+  thing in your head. You will leak it. Assume that, and work from the save.
+
+  **What survives a rollback and what does not:**
+
+  | | |
+  |---|---|
+  | **Events** — gone. Retracted, and `get-log` excludes them by design, which is the reason to retract rather than delete | Read them back. `get-log --type skill-roll` before any NPC refers to the character's record |
+  | **Entities invented during the rewound stretch** — people, places, lore, cosmology — **stay.** They are setting, not history | A person invented in a rewound scene still exists. The scene where they met does not |
+  | **Relationships, debts, promises, standing** — gone, because they were events | A kindness banked in a retracted scene was never done |
+  | **Mechanical state** — luck, fatigue, experience, skills — must be set back explicitly | Read the character after resetting. Do not assume |
+  | **Beats fired during the stretch** — back to `pending` | `revise-beat --status pending` |
+  | **What the PLAYER knows** — they remember all of it, and may act on it | That is their business. What their CHARACTER knows is the save's business |
+
+  The failure in practice: play was rewound a full day, and an NPC then told a
+  fifteen-year-old she had felt a particular door set under her own weight
+  twice. She had, in the rewound version. In the live one she had never stepped
+  on that plate — and the line handed her an experience she never had and a
+  standing she had not earned.
+
+  **Do the read-back twice:** at the start of the first session after a rewind,
+  and again the first time anybody refers to the character's record. And log a
+  `gm-note --visibility meta` saying what was retracted and what survived, so
+  the next session does not have to reconstruct it.
+
 - **Canon that stops being true is retired, not deleted.** `retire-canon --id X
   --status superseded --by Y`. The record keeps its audit trail and stops being
   read as live. GM truth from a rejected version of a campaign once sat in a
