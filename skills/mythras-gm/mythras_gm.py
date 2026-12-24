@@ -5510,13 +5510,24 @@ def cmd_search_rules(args):
         fail("search-rules needs a query: search-rules \"can I add DEX to sling damage\"")
     rid, source = _rules_ruleset(args)
     hits, mode, why = _rules_call(ri.search_with_mode, query, rid, limit=args.limit or 5,
-                                  book=args.book)
+                                  book=args.book, facets=args.facet)
     res = {"success": True, "ruleset": rid, "ruleset_from": source, "query": query,
            "mode": mode, "count": len(hits), "results": hits}
+    if args.facet:
+        res["facets"] = args.facet
     if why:
         res["note"] = (f"keyword-only search ({why}). Paraphrases match less well: "
                        "search the rule's own words, or get-passage a hit's id.")
     out(res)
+
+
+def cmd_browse_rules(args):
+    """Where in play the rules apply. No --facet: every facet in the ruleset
+    with its section count. With --facet (repeatable, all must match): those
+    sections' headings, pages and ids -- get-passage reads one."""
+    rid, source = _rules_ruleset(args)
+    r = _rules_call(ri.browse_facets, rid, args.facet, limit=args.limit or 50)
+    out({"success": True, "ruleset_from": source, **r})
 
 
 def cmd_ingest_book(args):
@@ -6857,6 +6868,15 @@ def build_parser():
     s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
     s.add_argument("--limit", type=int, default=5)
     s.add_argument("--book", help="only this book id within the ruleset")
+    s.add_argument("--facet", action="append",
+                   help="only sections tagged with it, e.g. phase=combat-round; repeat to AND")
+
+    s = sub.add_parser("browse-rules",
+                       help="The ruleset's facets with counts, or the sections that carry "
+                            "every --facet given (headings and ids, no text)")
+    s.add_argument("--ruleset", help="default: the active campaign's, else mythras-imperative")
+    s.add_argument("--facet", action="append", help="e.g. phase=chargen; repeat to AND")
+    s.add_argument("--limit", type=int, default=50)
 
     s = sub.add_parser("ingest-book",
                        help="Index a rulebook PDF you own, locally, into an owned ruleset "

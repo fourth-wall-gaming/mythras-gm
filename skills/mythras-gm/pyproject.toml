@@ -1,6 +1,6 @@
 [project]
 name = "mythras-gm"
-version = "1.3.0"
+version = "1.4.0"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "typedb-driver>=3.8.0,<3.9",
@@ -16,6 +16,9 @@ dependencies = [
 ingest = [
     "pypdf>=5.0.0",
     "cryptography>=42.0.0",
+    # Word gaps that some books set by kerning alone (Destined): pdfplumber's
+    # tight x_tolerance finds them where pypdf's text runs the words together.
+    "pdfplumber>=0.11.0",
 ]
 
 [dependency-groups]

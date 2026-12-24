@@ -126,3 +126,27 @@ def test_ingest_book_command(home, pdf):
              ruleset="toy", skeleton="cfi")
     assert r["ruleset"] == "toy" and r["index"]["chunks"] >= 3
     assert json.loads((home / "sources" / "toy-book" / "manifest.json").read_text())["pages"] == 3
+
+
+
+def test_words_set_apart_by_kerning_keep_their_spaces():
+    """Destined's body fonts are custom-encoded and set word gaps by kerning:
+    the per-span visitor that reads type sizes glued "serves as a guideline"
+    into one word, and keyword search found none of them. pypdf's own
+    extract_text spaces the same line, so each visited line takes its spacing
+    from there when the letters agree, and keeps its own when they do not."""
+    lines = [(18, "Power Level"), (10, "Thecampaignservesasaguideline."),
+             (10, "Text pypdf never printed.")]
+    plain = "Power Level\nThe campaign serves as a guideline.\nSomething else entirely."
+    assert pi._respace(lines, plain) == [
+        (18, "Power Level"), (10, "The campaign serves as a guideline."),
+        (10, "Text pypdf never printed.")]
+
+
+def test_respacing_survives_lines_broken_in_different_places():
+    """Sidebars: pdfplumber and the visitor break the same column differently,
+    so a visited line is matched inside the page's letters, not line by line."""
+    lines = [(10, "andthealarmmeant"), (10, "tonightwouldbeno"), (10, "quiet.")]
+    plain = "and the alarm\nmeant tonight would\nbe no quiet."
+    assert [t for _, t in pi._respace(lines, plain)] == [
+        "and the alarm meant", "tonight would be no", "quiet."]

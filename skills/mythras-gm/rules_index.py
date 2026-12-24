@@ -32,7 +32,7 @@ SHIPPED_RULESETS = os.path.join(SKILL_DIR, "rulesets")
 
 # Bump when chunk boundaries or ids change: a stale index is rebuilt, never
 # searched, because its ids would no longer match what get-passage cuts.
-CHUNKER_VERSION = 1
+CHUNKER_VERSION = 2
 MAX_CHUNK_CHARS = 2400
 SNIPPET_CHARS = 300
 
@@ -389,7 +389,96 @@ def chunk_ruleset(rs):
     chunks = []
     for book in rs["books"]:
         chunks += chunk_book(book, rs["id"], rs.get("licence", "orc"))
+    return apply_facets(chunks, load_facet_rules(rs), facet_rules_path(rs))
+
+
+# --------------------------------------------------------------------------
+# Facets: where in play a rule applies
+# --------------------------------------------------------------------------
+#
+# <id>.facets.yaml sits beside the ruleset definition (owned or shipped) and
+# maps chapter titles and heading patterns to tags such as phase=chargen or
+# condition=knockback. It names headings and never quotes text, so an owner can
+# write one for a book they own; it stays in the rules home with the book.
+#
+#   chapters:                     # every section of a chapter, by its title
+#     - {title: Combat, facets: [phase=combat-round]}
+#   headings:                     # regex on the slugged deepest heading
+#     - {match: knockback, facets: [condition=knockback]}
+#     - {match: "^(?P<name>flight|telepathy)$", chapter: powers,
+#        facets: ["power={name}"]}  # named groups fill the facet; chapter limits it
+#
+# Every chunk also gets chapter=<slug>, file or no file.
+
+def facet_rules_path(rs):
+    base = _owned_dir() if rs.get("origin") == "owned" else SHIPPED_RULESETS
+    return os.path.join(base, f"{rs['id']}.facets.yaml")
+
+
+def load_facet_rules(rs):
+    p = facet_rules_path(rs)
+    if not os.path.isfile(p):
+        return {}
+    try:
+        return _read_yaml(p)
+    except yaml.YAMLError as exc:
+        raise RulesetError(f"{os.path.basename(p)} is not valid YAML: {exc}") from exc
+
+
+def apply_facets(chunks, rules, source="facet rules"):
+    name = os.path.basename(source)
+    chapters = {}
+    for r in rules.get("chapters") or []:
+        chapters.setdefault(slugify(str(r["title"])), []).extend(r.get("facets") or [])
+    headings = []
+    for r in rules.get("headings") or []:
+        try:
+            pat = re.compile(str(r["match"]))
+        except (re.error, KeyError) as exc:
+            raise RulesetError(f"{name}: bad heading rule {r!r}: {exc}") from exc
+        headings.append((pat, slugify(str(r["chapter"])) if r.get("chapter") else None,
+                         list(r.get("facets") or [])))
+    for c in chunks:
+        ch = slugify(c.get("chapter") or "")
+        tags = [f"chapter={ch}"] + chapters.get(ch, [])
+        head = slugify((c.get("section_path") or [""])[-1])
+        for pat, only, facets in headings:
+            if only and only != ch:
+                continue
+            m = pat.search(head)
+            if m:
+                groups = {k: v for k, v in m.groupdict().items() if v}
+                try:
+                    tags += [f.format(**groups) for f in facets]
+                except (KeyError, IndexError) as exc:
+                    raise RulesetError(f"{name}: facet {facets!r} names a group "
+                                       f"its pattern {pat.pattern!r} lacks") from exc
+        c["facets"] = list(dict.fromkeys(tags))
     return chunks
+
+
+def _has_facets(c, facets):
+    return not facets or set(facets) <= set(c.get("facets") or [])
+
+
+def browse_facets(ruleset_id, facets=None, limit=50):
+    """With no facets, every facet in the ruleset and how many sections carry
+    it. With facets, the sections that carry all of them: heading, page and id,
+    never text -- get-passage reads it. Needs no index."""
+    rs = load_ruleset(ruleset_id)
+    sections = {}
+    for c in _chunks_by_id(rs).values():
+        sections.setdefault(c["id"].split("#")[0], c)
+    if not facets:
+        counts = collections.Counter(f for c in sections.values() for f in c.get("facets") or [])
+        return {"ruleset": rs["id"], "facets": dict(sorted(counts.items()))}
+    titles = _titles(rs)
+    hits = [c for c in sections.values() if _has_facets(c, facets)]
+    hits.sort(key=lambda c: (c.get("page") or 0, c["id"]))
+    return {"ruleset": rs["id"], "facets_wanted": list(facets), "total": len(hits),
+            "sections": [{"id": cid, "citation": citation(c, titles), "page": c.get("page"),
+                          "facets": c.get("facets") or []}
+                         for cid, c in ((c["id"].split("#")[0], c) for c in hits[:limit])]}
 
 
 # --------------------------------------------------------------------------
@@ -524,6 +613,10 @@ def _fingerprint(rs):
     for c in curated_chunks(rs):
         h.update(c["id"].encode())
         h.update(c["text"].encode())
+    fr = facet_rules_path(rs)
+    if os.path.isfile(fr):
+        h.update(b"facets")
+        h.update(open(fr, "rb").read())
     return h.hexdigest()
 
 
@@ -636,30 +729,31 @@ def _snippet(text):
     return text[:SNIPPET_CHARS].rsplit(" ", 1)[0] + "…"
 
 
-def search(query, ruleset_id, limit=5, book=None):
+def search(query, ruleset_id, limit=5, book=None, facets=None):
     """Hybrid search, or keyword search when hybrid cannot run. The hits alone;
     search_with_mode says which one answered and why."""
-    return search_with_mode(query, ruleset_id, limit=limit, book=book)[0]
+    return search_with_mode(query, ruleset_id, limit=limit, book=book, facets=facets)[0]
 
 
-def search_with_mode(query, ruleset_id, limit=5, book=None):
+def search_with_mode(query, ruleset_id, limit=5, book=None, facets=None):
     """(hits, mode, why). Hybrid needs Qdrant, the ONNX models (downloaded once)
     and the index folder to itself. Offline on a first run, on a platform with
     no onnxruntime wheel, or with the index held by another process, the same
     question is answered by keyword over the same chunks instead -- worse at
     paraphrase, never an error. MYTHRAS_RULES_SEARCH=keyword forces it."""
     if os.getenv("MYTHRAS_RULES_SEARCH", "").lower() == "keyword":
-        return keyword_search(query, ruleset_id, limit, book), "keyword", "MYTHRAS_RULES_SEARCH=keyword"
+        return (keyword_search(query, ruleset_id, limit, book, facets), "keyword",
+                "MYTHRAS_RULES_SEARCH=keyword")
     try:
-        return _hybrid_search(query, ruleset_id, limit, book), "hybrid", None
+        return _hybrid_search(query, ruleset_id, limit, book, facets), "hybrid", None
     except (RulesetError, RulesHomeError, IndexMissing):
         raise
     except Exception as exc:            # noqa: BLE001 - any failure of the optional stack
         why = f"{type(exc).__name__}: {exc}".split("\n")[0][:200]
-        return keyword_search(query, ruleset_id, limit, book), "keyword", why
+        return keyword_search(query, ruleset_id, limit, book, facets), "keyword", why
 
 
-def _hybrid_search(query, ruleset_id, limit=5, book=None):
+def _hybrid_search(query, ruleset_id, limit=5, book=None, facets=None):
     """Keyword and meaning at once: a BM25 prefetch and a dense prefetch, fused
     by reciprocal rank. Always one ruleset; never a blend of two."""
     from qdrant_client import models
@@ -668,9 +762,13 @@ def _hybrid_search(query, ruleset_id, limit=5, book=None):
     emb = get_embedder()
     dq = emb.dense_query(query)
     si, sv = emb.sparse_query(query)
-    flt = None
+    must = []
     if book:
-        flt = models.Filter(must=[models.FieldCondition(key="book", match=models.MatchValue(value=book))])
+        must.append(models.FieldCondition(key="book", match=models.MatchValue(value=book)))
+    for f in facets or []:
+        # On a list field, MatchValue matches any element; one condition per facet ANDs them.
+        must.append(models.FieldCondition(key="facets", match=models.MatchValue(value=f)))
+    flt = models.Filter(must=must) if must else None
     depth = max(20, limit * 4)
     client = _open_client(index_dir(rs["id"]))
     try:
@@ -687,7 +785,8 @@ def _hybrid_search(query, ruleset_id, limit=5, book=None):
     titles = _titles(rs)
     return [{"id": p.payload["id"], "citation": citation(p.payload, titles),
              "score": round(p.score, 4), "page": p.payload.get("page"),
-             "kind": p.payload.get("kind"), "snippet": _snippet(p.payload["text"])}
+             "kind": p.payload.get("kind"), "facets": p.payload.get("facets") or [],
+             "snippet": _snippet(p.payload["text"])}
             for p in res.points]
 
 
@@ -758,7 +857,7 @@ def _keyword_table(rs):
     return _KW_CACHE[key]
 
 
-def keyword_search(query, ruleset_id, limit=5, book=None):
+def keyword_search(query, ruleset_id, limit=5, book=None, facets=None):
     """The fallback search: same results shape as hybrid, keyword only."""
     import math
     rs = load_ruleset(ruleset_id)
@@ -767,7 +866,7 @@ def keyword_search(query, ruleset_id, limit=5, book=None):
     q = set(_terms(query))
     scored = []
     for c, tf, dl in docs:
-        if book and c["book"] != book:
+        if (book and c["book"] != book) or not _has_facets(c, facets):
             continue
         s = 0.0
         for t in q:
@@ -780,7 +879,8 @@ def keyword_search(query, ruleset_id, limit=5, book=None):
     scored.sort(key=lambda x: (-x[0], x[1]["id"]))
     titles = _titles(rs)
     return [{"id": c["id"], "citation": citation(c, titles), "score": round(s, 4),
-             "page": c.get("page"), "kind": c.get("kind"), "snippet": _snippet(c["text"])}
+             "page": c.get("page"), "kind": c.get("kind"), "facets": c.get("facets") or [],
+             "snippet": _snippet(c["text"])}
             for s, c in scored[:limit]]
 
 
