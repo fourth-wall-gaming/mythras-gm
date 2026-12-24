@@ -151,6 +151,10 @@ Every token you load is re-sent on every turn. Load the minimum:
     words then. `MYTHRAS_RULES_SEARCH=keyword` forces it.
   - `get-passage --id <id>` -- the whole section behind a result or a skeleton
     pointer.
+  - `browse-rules [--facet dim=value ...]` -- the index by where its rules
+    apply (`phase=chargen`, `condition=knockback`, `power=flight`): facet
+    counts, or the headings and ids that carry them. `search-rules --facet`
+    narrows a search the same way. Facets come from `<ruleset>.facets.yaml`.
   - `query-rules --facet dim=value [--facet ...] [--match any|all] [--linked]`
     -- the curated graph: skeleton entries and our own powers, by situation.
     Dims: `phase action effect weapon trigger body severity condition

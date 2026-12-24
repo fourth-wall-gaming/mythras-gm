@@ -30,6 +30,7 @@ import rules_index as ri
 HEADING_RATIO = 1.15          # a line this much bigger than body type is a heading
 MAX_HEADING_CHARS = 90
 REPEAT_FRACTION = 0.3         # a line on this share of pages is a running header
+WORD_GAP = 1.5                # pdfplumber x_tolerance: a gap wider than this is a space
 
 
 def _need_pypdf():
@@ -49,6 +50,7 @@ def extract_pdf(path):
     if reader.is_encrypted and not reader.decrypt(""):
         raise ri.RulesetError(f"{path} is encrypted with a password; open it and save an "
                               "unlocked copy you own, then ingest that")
+    plumber = _plumber(path)
     pages = []
     for n, page in enumerate(reader.pages, 1):
         spans = []          # (y, size, text)
@@ -78,9 +80,63 @@ def extract_pdf(path):
             if text:
                 size = max(s for s, _ in spans_)
                 merged.append((size, text))
-        pages.append((n, merged))
+        plain = None
+        if plumber is not None:
+            try:
+                plain = plumber.pages[n - 1].extract_text(x_tolerance=WORD_GAP)
+            except Exception:       # noqa: BLE001 - spacing is a refinement, never a failure
+                plain = None
+        pages.append((n, _respace(merged, plain if plain is not None else page.extract_text())))
+    if plumber is not None:
+        plumber.close()
     outline = _outline(reader)
     return {"pages": pages, "outline": outline}
+
+
+def _plumber(path):
+    """pdfplumber, when installed, for the word gaps; None leaves pypdf's text."""
+    try:
+        import pdfplumber
+        return pdfplumber.open(path, password="")
+    except Exception:               # noqa: BLE001 - not installed, or a PDF it cannot open
+        return None
+
+
+def _respace(lines, plain):
+    """The visitor gives type sizes but, in some books' custom-encoded fonts,
+    no word gaps: Destined sets them by kerning alone, and both the visitor and
+    pypdf's extract_text run the words together. pdfplumber at a tight
+    tolerance finds the gaps. Take each line's spacing from that text when the
+    letters match, and keep the line as visited when they do not. The two
+    break columns in different places, so a line is found in the page's whole
+    run of letters, searching on from where the last one matched."""
+    letters, gap_after = [], set()
+    for ch in plain or "":
+        if ch.isspace():
+            if letters:
+                gap_after.add(len(letters) - 1)
+        else:
+            letters.append(ch)
+    blob = "".join(letters)
+    out, pos = [], 0
+    for size, text in lines:
+        key = re.sub(r"\s+", "", text)
+        at = blob.find(key, pos) if key else -1
+        if at < 0:
+            at = blob.find(key) if key else -1
+        if at < 0:
+            out.append((size, text))
+            continue
+        pos = at + len(key)
+        words, cur = [], ""
+        for i in range(at, pos):
+            cur += blob[i]
+            if i in gap_after and i < pos - 1:
+                words.append(cur)
+                cur = ""
+        words.append(cur)
+        out.append((size, " ".join(words)))
+    return out
 
 
 def _outline(reader):
@@ -131,7 +187,16 @@ def pages_to_markdown(extracted):
 
     marks = collections.defaultdict(list)
     for depth, title, pno in outline:
-        marks[pno].append((depth, title))
+        if len(title) <= MAX_HEADING_CHARS:     # a blurb filed as a bookmark is not a heading
+            marks[pno].append((depth, title))
+    # A nested outline says how deep each heading is, and type size cannot:
+    # Destined sets its Contents page bigger than its chapter titles, and by
+    # size every chapter became a section of Contents. So where the bookmarks
+    # nest, a bookmarked heading takes its outline depth and a heading the
+    # outline leaves out sits below the last bookmark. A flat outline says
+    # nothing about depth, and type size still decides.
+    by_outline = len({d for d, _, _ in outline}) > 1
+    depth_in_force = -1
 
     out = []
     for pno, lines in pages:
@@ -168,8 +233,22 @@ def pages_to_markdown(extracted):
         missing = [(d, t) for d, t in marks.get(pno, []) if _norm(t) not in found]
         head = []
         for depth, title in missing:
-            head += ["#" * min(depth + 2, 4) + " " + title, ""]
-        out.append((pno, "\n".join(head + md).strip() + "\n"))
+            level = depth + 1 if by_outline else depth + 2
+            head += ["#" * min(level, 4) + " " + title, ""]
+        lines_out = head + md
+        if by_outline:
+            depth_of = {_norm(t): d for d, t in marks.get(pno, [])}
+            for i, line in enumerate(lines_out):
+                m = re.match(r"(#+) (.*)", line)
+                if not m:
+                    continue
+                d = depth_of.get(_norm(m.group(2)))
+                if d is not None:
+                    level, depth_in_force = d + 1, d
+                else:
+                    level = max(len(m.group(1)), depth_in_force + 2)
+                lines_out[i] = "#" * min(level, 4) + " " + m.group(2)
+        out.append((pno, "\n".join(lines_out).strip() + "\n"))
     return out
 
 

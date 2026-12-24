@@ -16,6 +16,9 @@ dependencies = [
 ingest = [
     "pypdf>=5.0.0",
     "cryptography>=42.0.0",
+    # Word gaps that some books set by kerning alone (Destined): pdfplumber's
+    # tight x_tolerance finds them where pypdf's text runs the words together.
+    "pdfplumber>=0.11.0",
 ]
 
 [dependency-groups]

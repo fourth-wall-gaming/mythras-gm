@@ -20,6 +20,8 @@ CLI="uv run --project $GM python $GM/mythras_gm.py"
 
 $CLI search-rules "can I add DEX to sling damage"   # keyword + meaning; cited snippets
 $CLI get-passage --id <id from a result>            # the full section, when the snippet is not enough
+$CLI browse-rules [--facet phase=combat-round]      # the index by where rules apply: counts, or headings + ids
+$CLI search-rules "power points" --facet phase=combat-round   # a search narrowed to one place in play
 $CLI get-skeleton                                   # the map of the ruleset, if you need orientation
 $CLI query-rules --facet dim=value [--facet ...]    # skeleton entries and our powers, by situation
 $CLI get-rule --id <id>                             # one curated piece (our powers; old ids still answer)

@@ -95,6 +95,11 @@ it in a package as `ruleset: "cfi"` in `campaign.yaml`. `get-campaign` shows it.
    section, searched by keyword (BM25) and meaning (a small local model) at once:
    - `search-rules "can I add DEX to sling damage"` -- five cited snippets.
    - `get-passage --id <id>` -- the whole section.
+   - `browse-rules` -- the index by where its rules apply: with no `--facet`,
+     every facet and its section count; with `--facet phase=combat-round`
+     (repeatable, all must match), those sections' headings, pages and ids.
+     `search-rules --facet ...` narrows a search the same way. Every section
+     carries `chapter=<slug>`; the rest come from `<ruleset>.facets.yaml` (below).
    - `list-rulesets` / `build-index --ruleset <id> [--rebuild]` -- state and
      upkeep. A shipped index builds itself on first search (about a minute, and
      a one-time ~200 MB model download); a stale one rebuilds itself.
@@ -126,7 +131,7 @@ and the index live under the **rules home** (`~/.claude/mythras-gm/rules/`, or
 git work tree.
 
 ```bash
-uv sync --project $GM --extra ingest           # once: pypdf, cryptography
+uv sync --project $GM --extra ingest           # once: pypdf, pdfplumber, cryptography
 gm ingest-book --pdf "~/Books/Classic_Fantasy.pdf" --book-id classic-fantasy \
    --title "Classic Fantasy" --ruleset cf --skeleton cfi --check   # look first
 gm ingest-book --pdf ... --book-id classic-fantasy --title "Classic Fantasy" \
@@ -140,6 +145,24 @@ gm update-campaign --ruleset cf                 # play with it
 to see the headings came out right before you build. Results from an owned book
 cite the page. A campaign package that names a ruleset this machine has not
 built still imports, with a warning, and rules search says how to build it.
+
+Where the PDF's bookmarks nest, they set each heading's depth, so chapters come
+out as chapters even when a contents page is set in bigger type; a flat outline
+leaves depth to type size.
+
+**Facets for an owned book.** Write `<rules-home>/rulesets/<ruleset>.facets.yaml`
+beside the ruleset definition. It maps chapter titles and heading patterns to
+tags, and names headings only, never text, so it stays with the book on your
+machine. Editing it makes the index stale, and the next search rebuilds it.
+
+```yaml
+chapters:                                  # every section of the chapter
+  - {title: Combat, facets: [phase=combat-round]}
+headings:                                  # regex on the slugged heading
+  - {match: knockback, facets: [condition=knockback]}
+  - {match: "^(?P<name>flight|telepathy)$", chapter: powers,
+     facets: ["power={name}", action=use-power]}
+```
 
 ### A sheet per ruleset
 
