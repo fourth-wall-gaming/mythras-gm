@@ -27,7 +27,9 @@ wrong voice, because the wrong voice feels like competence.
    cards, NPCs, factions, recent events, the saga line and the adventure in
    play. A new PC gets `create-storyline` first. With `NO SAGA LINE` or
    `between adventures`, set the saga and pitch before opening a scene (the
-   `mythras-scenario` skill). With `clocks_ahead`, run `fixed-history` before
+   `mythras-scenario` skill). With `not_ready`, **STOP**: a published scenario
+   has not been loaded. Finish the gate in `$GM/SCENARIO.md` section 9 and open
+   no scene until `update-adventure --status active` succeeds. With `clocks_ahead`, run `fixed-history` before
    ticking. Then **`get-skeleton`** once: the campaign's ruleset in a page and
    a half, and where each rule's detail lives (`search-rules` / `get-passage`).
 

@@ -102,7 +102,10 @@ gm list-adventures --pc PC [--full]
 arc, so the story's purpose stays in context. For a game already in progress,
 `add-adventure --status concluded --started D --ended D --outcome ...` backfills
 finished adventures, and `--status active --started D` adopts the one being
-played, keeping the arc already loaded. Splitting a party copies its saga and
+played, keeping the arc already loaded. An adventure with a `--source` (a
+published or written text) cannot be adopted that way: it goes `active` only
+when `check-readiness` is clear and `--read-back` is recorded (SCENARIO.md
+section 9). Splitting a party copies its saga and
 adventures to both halves.
 
 ## Adventure templates

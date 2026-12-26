@@ -37,7 +37,8 @@ credible danger, cast intentions and knowledge, three-act development and playab
 situations. Use [`BRAINSTORMING.md`](skills/mythras-gm/BRAINSTORMING.md) for
 proposals and [`CONSEQUENCES.md`](skills/mythras-gm/CONSEQUENCES.md) for operation
 resolution. Interview the player after selection, reusing their answers, then
-verify readiness before play. A good pitch or a list of clocks is insufficient.
+verify readiness before play. A published or written scenario must pass the
+engine's gate (`--source`, `check-readiness`) before its first scene. A good pitch or a list of clocks is insufficient.
 During OOC review hold play and time; give spoilers only when requested.
 Player instructions take precedence over older fixed-loss prescriptions.
 

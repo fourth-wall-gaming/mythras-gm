@@ -5765,7 +5765,7 @@ def cmd_get_context(args):
         offscreen = sorted(offscreen, key=lambda r: str(r["at"]))[-5:]
         # Pacing: surfaced here because this is what a GM loads at the start of
         # a session and again mid-play.
-        ordered = sorted(events, key=lambda r: str(r["at"]))
+        ordered = sorted(wt.filter_log(events), key=lambda r: str(r["at"]))
         for e in ordered:
             e.setdefault("who", [n for _, n in participants.get(e["id"], [])])
         streak = pacing_streak(ordered)
