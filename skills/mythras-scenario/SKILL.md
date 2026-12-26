@@ -48,6 +48,10 @@ and persistence model. For Mythras use the GM CLI and TypeDB.
    Read the saved state back and run the readiness check in `SCENARIO.md`.
    `update-adventure --status prepared --arc-file ... --plan LORE_IDS`, then
    `--status active` when it is ready.
+   **From a published or written text this is a hard gate.** Set `--source`,
+   load every stat block, actor note, agenda, dated beat, fact and act, compare
+   them with the text, record `--read-back`, and clear `check-readiness`. Open
+   no scene before the engine accepts `--status active` (`SCENARIO.md` section 9).
 8. **Open or resume play.** Run the first playable situation with spoilers
    preserved. Provide a full GM walkthrough when requested. During OOC design
    review hold play and time, then incorporate feedback in documents and the

@@ -310,6 +310,33 @@ Resolve contradictory dependencies and read saved records back. Do not say an
 adventure is ready merely because prose exists or a database accepts writes.
 Only then `update-adventure --status active`.
 
+### Published and written scenarios: a required gate
+
+A scenario taken from a text (a published book, the player's own manuscript) is
+loaded into the save **before the first scene**. Record the text with
+`--source` on `add-adventure` or `update-adventure`. The engine then refuses
+`--status active` until all of this is in the save:
+
+1. **Cast.** Every printed stat block: characteristics, skills, passions,
+   powers, combat styles. `create-character` with characteristics alone gives a
+   default sheet, and a default sheet is an unloaded one.
+2. **Actor notes** for each of them, from the author's own guidance on how that
+   person is to be played.
+3. **Agendas** for everybody who wants something, with a clock and a holder.
+4. **The timeline** as dated beats, including the first day of play.
+5. **Facts and knowledge:** what is true, what is wrongly believed, who knows it.
+   Planned outcomes stay not-yet-true.
+6. **Acts** in the arc file and a Games Master plan in lore. Mark there whatever
+   you added that the text does not say.
+7. **The read-back.** Open the text beside `get-character`, `list-agendas`,
+   `forecast` and `list-facts`, compare them record by record, and write what
+   you compared in `update-adventure --read-back`.
+
+`check-readiness --id ADVENTURE` lists the gaps by name. It sees missing
+records and default sheets; it cannot see a number copied wrongly, which is
+what the read-back is for. If a gap turns up in play, stop and load it. Never
+estimate a value the text prints.
+
 **End adventures.** When the dramatic question is answered, conclude the
 adventure with its outcome, even if loose threads remain. They become
 material for pitches, not a reason to widen the adventure as you play.

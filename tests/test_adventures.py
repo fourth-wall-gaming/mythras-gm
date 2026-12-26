@@ -187,3 +187,58 @@ def test_spent_template_flags_active_adventure(templated, arc):
     call('tick', campaign=c, pc=ids['pc'], to='d1/dusk')
     adv = call('get-context', campaign=c, pc=ids['pc'], compact=True)['adventure']
     assert adv['template_spent'] is True and 'conclude' in adv['guidance']
+
+
+# -- the readiness gate for published scenarios --------------------------------
+def test_published_scenario_is_refused_until_loaded(world, arc):
+    import json
+    w = world; c = w['campaign']
+    at = dict(campaign=c, pc=w['a'])
+    call('set-saga', **at, line='A mage earns a name.')
+    call('add-adventure', **at, title='Adopted', source='A book', status='active',
+         started='d8/day', ok=False)  # no way round the gate
+    a = call('add-adventure', **at, title='The Book', pitch='x', source='A book')['id']
+    call('update-adventure', **at, id=a, status='chosen')
+    assert call('get-context', **at, compact=True)['not_ready']['adventures'] == ['The Book']
+    prep = call('update-adventure', **at, id=a, status='prepared', arc_file=arc)
+    assert any('Default skills' in g and 'Shared host' in g for g in prep['gaps'])
+    refused = call('update-adventure', **at, id=a, status='active', read_back='all of it', ok=False)
+    for gap in ('Default skills', 'No actor notes', 'No active agendas', 'No dated beats',
+                'No facts', 'Nobody knows anything', 'No Games Master plan'):
+        assert gap in refused['error'], gap
+
+    call('update-character', **at, id=w['npc'], skills=json.dumps({'Stealth': 81}), actor_notes='Patient.')
+    lore = call('add-lore', **at, title='Plan', category='gm-plan', visibility='gm', narrative='Acts.')['id']
+    ag = call('add-agenda', **at, title='Hide it', goal='Nobody finds out', holder=w['npc'], clock=4)['id']
+    call('add-fact', **at, statement='The host did it.', status='established', when='d8/day',
+         learned_by=w['npc'])
+    late = call('add-beat', **at, agenda=ag, title='Later', when='d11/day', cast=w['npc'])['id']
+    gaps = call('check-readiness', **at, id=a)['gaps']
+    assert 'Nothing is dated in the first day of play' in gaps
+    call('revise-beat', **at, id=late, when='d8/dusk')
+    call('update-adventure', **at, id=a, plan=lore, cast=w['npc'])
+    ready = call('check-readiness', **at, id=a)
+    assert ready['gaps'] == [] and not ready['ready']  # nobody has opened the book beside it
+    refused = call('update-adventure', **at, id=a, status='active', ok=False)
+    assert 'read-back' in refused['error']
+    call('update-adventure', **at, id=a, status='active', read_back='Host sheet, agenda, beat: p. 3.')
+    assert 'not_ready' not in call('get-context', **at, compact=True)
+
+
+def test_gate_leaves_original_adventures_alone(world, arc):
+    w = world; at = dict(campaign=w['campaign'], pc=w['a'])
+    call('set-saga', **at, line='A mage earns a name.')
+    a = call('add-adventure', **at, title='Ours', pitch='x')['id']
+    call('update-adventure', **at, id=a, status='chosen')
+    prep = call('update-adventure', **at, id=a, status='prepared', arc_file=arc)
+    assert '--source' in prep['readiness'] and 'gaps' not in prep
+    call('update-adventure', **at, id=a, status='active')
+
+
+def test_retracted_scenes_do_not_count_against_pacing(world):
+    w = world; at = dict(campaign=w['campaign'], pc=w['a'])
+    before = call('get-context', **at, compact=True)['pacing']['scenes_since_a_roll']
+    e = call('log-event', **at, type='scene', summary='Played, then rewound.')['id']
+    assert call('get-context', **at, compact=True)['pacing']['scenes_since_a_roll'] == before + 1
+    call('retire-canon', id=e, status='retracted')
+    assert call('get-context', **at, compact=True)['pacing']['scenes_since_a_roll'] == before

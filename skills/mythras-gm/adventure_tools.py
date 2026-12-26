@@ -8,6 +8,8 @@ began or ended. Here each storyline keeps:
   which every adventure answers to;
 - its **adventures**, each moving pitch -> chosen -> prepared -> active ->
   concluded, with the outline kept after the adventure ends;
+- a **readiness gate**: a scenario taken from a text is refused play until its
+  cast, agendas, timeline, facts and acts are records in the save;
 - a **fixed-history** check, because a storyline behind another one is playing
   dates that are already partly written.
 
@@ -118,6 +120,87 @@ def install(ns):
                  'events': len(f['events']), 'first': [e['summary'] for e in f['events'][:SHOWN]]}
                 for f in found]
 
+    # -- the readiness gate ---------------------------------------------------
+    def readiness(driver, s, a):
+        """What a published scenario still lacks in the save, as plain lines.
+
+        A book's stat blocks, agendas and timeline do nothing until they are
+        records: an NPC created from characteristics alone rolls the default
+        sheet, and the GM plays the default person.
+        """
+        gaps = []
+        campaign, now = s['campaign'], s['myth-time-index']
+        esc = ns['escape_string']
+        if not a.get('arc'):
+            gaps.append('No act outline: update-adventure --arc-file')
+        if not a.get('plan'):
+            gaps.append('No Games Master plan lore: update-adventure --plan LORE_ID')
+        agendas = [x for x in ns['_campaign_agendas'](driver, campaign) if x['status'] == 'active']
+        if not agendas:
+            gaps.append('No active agendas: nobody in the book wants anything yet')
+        gaps += [f"Agenda without a clock: {x['title']}" for x in agendas if not x['clock']['size']]
+        gaps += [f"Agenda without a holder: {x['title']}" for x in agendas if not x.get('holder')]
+        beats = [b for b in ns['_campaign_beats'](driver, campaign) if b['status'] == 'pending']
+        dated = [b for b in beats if b['time_index'] is not None]
+        if not dated:
+            gaps.append("No dated beats: the book's timeline is not loaded")
+        elif not any(now <= b['time_index'] < now + 4 for b in dated):
+            gaps.append('Nothing is dated in the first day of play')
+        gaps += [f"Beat is already in the past: {b['title']} ({b['when']})"
+                 for b in dated if b['time_index'] < now]
+        if not ns['_campaign_facts'](driver, campaign):
+            gaps.append('No facts: what is true, and what people wrongly believe')
+        if not ns['_knowledge_edges'](driver, campaign):
+            gaps.append('Nobody knows anything: record who knows which facts')
+        rows = ns['_fetch'](driver, f'''match
+          $camp isa myth-campaign, has id "{esc(campaign)}";
+          (campaign: $camp, element: $c) isa myth-campaign-membership;
+          $c isa myth-character, has id $i, has name $n, has myth-char-type $t,
+             has myth-status "active";
+          fetch {{ "id": $i, "name": $n, "type": $t }};''')
+        cast = {r['id'] for r in rows if r['type'] != 'pc'}
+        if a.get('cast'):
+            # Whoever a beat or an agenda uses is in the scenario, listed or not.
+            used = {i for b in beats for i in b['cast'] or []}
+            used |= {x['holder']['id'] for x in agendas if x.get('holder')}
+            cast &= set(a['cast']) | used
+        if not cast:
+            gaps.append('No Non-Player Characters in the save')
+        for r in sorted((r for r in rows if r['id'] in cast), key=lambda r: r['name']):
+            c = ns['_load_character'](driver, r['id'])
+            if default_sheet(c):
+                gaps.append(f"Default skills, stat block not entered: {r['name']} ({r['id']})")
+            if not (c.get('myth-actor-notes') or '').strip():
+                gaps.append(f"No actor notes: {r['name']} ({r['id']})")
+        return gaps
+
+    def default_sheet(c):
+        """True if every skill is still what create-character computed."""
+        chars = c.get('myth-characteristics-json') or {}
+        eng = ns['eng']
+        for name, value in (c.get('myth-skills-json') or {}).items():
+            if name in eng.STANDARD_SKILL_BASES:
+                (x, y), extra = eng.STANDARD_SKILL_BASES[name], 0
+            elif name in eng.PLUS_40:
+                (x, y), extra = eng.PLUS_40[name], 40
+            else:
+                return False
+            if value != chars.get(x, 0) + chars.get(y, 0) + extra:
+                return False
+        return True
+
+    def check_readiness(args):
+        s = selected('check-readiness')
+        with ns['get_driver']() as driver:
+            a = find(store().state(s), args.id)
+            gaps = readiness(driver, s, a)
+        ns['out']({'success': True, 'id': a['id'], 'title': a['title'], 'source': a.get('source'),
+                   'read_back': a.get('read_back'), 'ready': not gaps and bool(a.get('read_back')),
+                   'gaps': gaps,
+                   'guidance': 'These are the gaps the engine can see. It cannot open the book: '
+                               'compare each saved record with the text, then record what you '
+                               'compared with update-adventure --read-back.'})
+
     # -- what rides on get-context, forecast and tick -------------------------
     def summary(driver, s):
         """The saga line and the adventure in play, carried with the arc.
@@ -154,6 +237,14 @@ def install(ns):
                             'let the player choose, prepare it (SCENARIO.md) and '
                             '`update-adventure --status active`. Do not improvise a new '
                             'plot into the gap.'}
+        unready = [a['title'] for a in advs
+                   if a.get('source') and a['status'] in ('chosen', 'prepared')]
+        if unready:
+            payload['not_ready'] = {
+                'adventures': unready,
+                'guidance': 'Published scenarios not yet through the readiness gate. Open no '
+                            'scene of one until `check-readiness` is clear and '
+                            '`update-adventure --status active` accepts it.'}
         ahead = [{'storyline': o['name'], 'now': key(o['myth-time-index'])}
                  for o in st.list(driver, s['campaign'])
                  if o['id'] != s['id'] and st.minute(o) > st.minute(s)]
@@ -193,6 +284,9 @@ def install(ns):
         if status not in ('proposed', 'active') + ENDED:
             ns['fail']('add-adventure records a new pitch (proposed), adopts the adventure '
                        'already in play (active), or backfills a finished one (concluded/abandoned)')
+        if args.source and status == 'active':
+            ns['fail']('A published scenario cannot be adopted in play: record it as a pitch, '
+                       'load it, and pass check-readiness before --status active')
         with ns['get_driver']() as driver:
             st = store()
             state = st.state(s)
@@ -205,6 +299,8 @@ def install(ns):
                  'plan': [x.strip() for x in (args.plan or '').split(',') if x.strip()],
                  'arc': arc_from(args.arc_file) if args.arc_file else [],
                  'history': [{'status': status, 'real': ns['get_timestamp'](), 'at': key(s['myth-time-index'])}]}
+            if args.source:
+                a['source'] = args.source
             if status == 'active':
                 if any(x['status'] == 'active' for x in advs):
                     ns['fail']('This storyline already has an adventure in play; conclude it first')
@@ -282,6 +378,11 @@ def install(ns):
             for field in ('pitch', 'outcome'):
                 if getattr(args, field) is not None:
                     a[field] = getattr(args, field)
+            for field in ('source', 'read_back'):
+                if getattr(args, field) is not None:
+                    a[field] = getattr(args, field).strip()
+            if args.cast is not None:
+                a['cast'] = [x.strip() for x in args.cast.split(',') if x.strip()]
             if args.title is not None:
                 a['title'] = args.title
             if args.plan is not None:
@@ -314,11 +415,24 @@ def install(ns):
                             key=lambda b: b['when'] or '')
                     result['readiness'] = ('Run the readiness check (SCENARIO.md section 9) and '
                                            'read the saved records back before activating.')
+                    if a.get('source'):
+                        result['gaps'] = readiness(driver, s, a)
+                    else:
+                        result['readiness'] += (' If this comes from a published or written '
+                                                'text, set --source: the gate is required.')
                 if to == 'active':
                     if not (state.get('saga') or {}).get('line'):
                         ns['fail']('Set the saga line first (set-saga): an adventure answers to it')
                     if any(x['status'] == 'active' for x in advs if x is not a):
                         ns['fail']('This storyline already has an adventure in play; conclude it first')
+                    if a.get('source'):
+                        gaps = readiness(driver, s, a)
+                        if not a.get('read_back'):
+                            gaps.append('No read-back: compare the save with the text, then --read-back '
+                                        'saying what was compared')
+                        if gaps:
+                            ns['fail'](f"Not ready to play, {len(gaps)} gaps against {a['source']}: "
+                                       + '; '.join(gaps))
                     a['started_minute'] = now
                     st.raw_set(driver, 'myth-storyline', s['id'], 'myth-arc-json', json.dumps(a['arc']))
                 if to in ENDED:
@@ -344,7 +458,7 @@ def install(ns):
         state = store().state(s)
         rows = []
         for a in state.get('adventures', []):
-            row = {k: a.get(k) for k in ('id', 'title', 'status', 'pitch', 'outcome', 'plan', 'template')}
+            row = {k: a.get(k) for k in ('id', 'title', 'status', 'pitch', 'outcome', 'plan', 'template', 'source')}
             row['from'] = key(a['started_minute'] // 360) if a.get('started_minute') is not None else None
             row['to'] = key(a['ended_minute'] // 360) if a.get('ended_minute') is not None else None
             row['acts'] = (a.get('arc') if args.full else
@@ -373,6 +487,7 @@ def install(ns):
     ns['cmd_set_saga'] = set_saga
     ns['cmd_add_adventure'] = add_adventure
     ns['cmd_update_adventure'] = update_adventure
+    ns['cmd_check_readiness'] = check_readiness
     ns['cmd_list_adventures'] = list_adventures
     ns['cmd_fixed_history'] = fixed_history
 
@@ -391,6 +506,7 @@ def add_parsers(sub):
     p.add_argument('--status', default='proposed', choices=('proposed', 'active') + ENDED)
     p.add_argument('--arc-file', help='Act outline (# ACT headings), as for update-storyline')
     p.add_argument('--plan', help='Comma-separated GM lore IDs holding the preparation')
+    p.add_argument('--source', help='The published or written text it comes from; makes the readiness gate required')
     p.add_argument('--started', help='Game date it began (adopting or backfilling)')
     p.add_argument('--ended', help='Game date it ended (backfilling)')
     p.add_argument('--outcome', help='What it settled (backfilling)')
@@ -402,6 +518,11 @@ def add_parsers(sub):
     p.add_argument('--arc-file')
     p.add_argument('--plan', help='Comma-separated GM lore IDs to add')
     p.add_argument('--outcome', help='Required to conclude or abandon')
+    p.add_argument('--source', help='The published or written text it comes from; makes the readiness gate required')
+    p.add_argument('--cast', help='Comma-separated character IDs in this scenario (default: every active NPC)')
+    p.add_argument('--read-back', help='What was compared with the text, record by record; required to play a --source')
+    p = campaign(sub.add_parser('check-readiness', help='What a published scenario still lacks in the save before play'))
+    p.add_argument('--id', required=True, help='Adventure ID or exact title')
     p = campaign(sub.add_parser('list-adventures', help="This storyline's saga line and every adventure, past and pending"))
     p.add_argument('--full', action='store_true', help='Include each kept act outline')
     p = campaign(sub.add_parser('fixed-history', help='What other storylines have already made true in dates this one has not reached'))

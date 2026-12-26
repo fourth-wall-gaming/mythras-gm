@@ -194,7 +194,9 @@ the active antagonist, motivating stake, credible peril, cast intentions and
 knowledge, possible three-act development and concrete playable situations.
 [CONSEQUENCES.md](CONSEQUENCES.md) governs operations and their outcomes.
 
-Use the readiness check before opening play. Persist through the current game's
+Use the readiness check before opening play. For a published or written
+scenario it is a required gate: set `--source`, load the whole text's cast,
+agendas, timeline, facts and acts, and clear `check-readiness` first. Persist through the current game's
 actual CLI and model; a pitch or clocks alone are insufficient. Hold play and
 the world clock during OOC design review. Give a spoiler walkthrough only when
 requested; otherwise preserve discoveries. These construction rules supersede
