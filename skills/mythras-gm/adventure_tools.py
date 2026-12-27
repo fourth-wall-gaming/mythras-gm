@@ -8,6 +8,7 @@ began or ended. Here each storyline keeps:
   which every adventure answers to;
 - its **adventures**, each moving pitch -> chosen -> prepared -> active ->
   concluded, with the outline kept after the adventure ends;
+- **what the player wants**, in their own words, carried to the next adventure;
 - each adventure's **run page**, about 150 words on how it should be played;
 - a **readiness gate**: a scenario taken from a text is refused play until its
   cast, agendas, timeline, facts and acts are records in the save;
@@ -249,7 +250,10 @@ def install(ns):
         active = next((a for a in advs if a['status'] == 'active'), None)
         payload = {'saga': saga.get('line') or
                    'NO SAGA LINE. Agree one sentence with the player on what this '
-                   "protagonist's story is about: `set-saga --line ...`."}
+                   "protagonist's story is about: `set-saga --line ...`.",
+                   'player_wants': (state.get('player_wants') or {}).get('text') or
+                   'NOT ASKED. Ask before the next adventure starts (SCENARIO.md, the '
+                   'interview), then `set-player-wants --text ...`.'}
         if active:
             payload['adventure'] = {'id': active['id'], 'title': active['title'],
                                     'since': key(active['started_minute'] // 360),
@@ -298,19 +302,38 @@ def install(ns):
     ns['_fixed_summary'] = fixed_summary
 
     # -- commands -------------------------------------------------------------
-    def set_saga(args):
-        s = selected('set-saga')
+    def replace_line(command, name, field, value):
+        """Set one dated line of the storyline's state; returns the ones before it."""
+        s = selected(command)
         with ns['get_driver']() as driver:
             state = store().state(s)
-            old = state.get('saga')
+            old = state.get(name)
             history = (old or {}).get('history', [])
-            if old and old.get('line'):
-                history.append({'line': old['line'], 'set': old.get('set'),
+            if old and old.get(field):
+                history.append({field: old[field], 'set': old.get('set'),
                                 'replaced': ns['get_timestamp'](), 'at': key(s['myth-time-index'])})
-            state['saga'] = {'line': args.line, 'set': ns['get_timestamp'](),
-                             'at': key(s['myth-time-index']), 'history': history}
+            state[name] = {field: value, 'set': ns['get_timestamp'](),
+                           'at': key(s['myth-time-index']), 'history': history}
             save(driver, s, state)
-        ns['out']({'success': True, 'saga': args.line, 'previous': [h['line'] for h in history]})
+        return [h[field] for h in history]
+
+    def set_saga(args):
+        previous = replace_line('set-saga', 'saga', 'line', args.line)
+        ns['out']({'success': True, 'saga': args.line, 'previous': previous})
+
+    def set_player_wants(args):
+        if not args.text.strip():
+            ns['fail']('--text is empty: write down what the player said')
+        previous = replace_line('set-player-wants', 'player_wants', 'text', args.text.strip())
+        ns['out']({'success': True, 'player_wants': args.text.strip(), 'previous': previous})
+
+    def interview(state):
+        wants = (state.get('player_wants') or {}).get('text')
+        if wants:
+            return (f'Last time the player asked for: {wants} Ask what is different '
+                    'this time, then set-player-wants if anything is.')
+        return ('Ask the player the four questions in SCENARIO.md, skipping what they '
+                'have already answered, then set-player-wants.')
 
     def add_adventure(args):
         s = selected('add-adventure')
@@ -407,6 +430,7 @@ def install(ns):
             advs.sort(key=lambda x: (x.get('started_minute') is None, x.get('started_minute') or 0))
             save(driver, s, state)
         result = {'success': True, 'id': a['id'], 'title': title, 'status': 'chosen',
+                  'interview': interview(state),
                   'template': t['id'], 'joined': t['status'] if not started else 'started now'}
         if started:
             result['started'] = started
@@ -445,6 +469,8 @@ def install(ns):
                     ns['fail'](f"An adventure that is {a['status']} cannot become {to}; "
                                f"next: {', '.join(sorted(NEXT[a['status']])) or 'nothing (it has ended)'}")
                 now = st.minute(s)
+                if to == 'chosen':
+                    result['interview'] = interview(state)
                 if to == 'prepared':
                     if not a.get('arc'):
                         ns['fail']('Preparing needs the act outline: --arc-file (SCENARIO.md section 5)')
@@ -494,6 +520,8 @@ def install(ns):
                     result['saga'] = (state.get('saga') or {}).get('line')
                     result['next'] = ('Downtime, then pitch the next adventure. Ask whether the '
                                       'saga line still holds; set-saga revises it and keeps the old one.')
+                    result['review'] = ('With the player: which Passions moved, how the hero answered '
+                                        "the adventure's question, whether the saga line still holds.")
                 a['status'] = to
                 a.setdefault('history', []).append({'status': to, 'real': ns['get_timestamp'](),
                                                     'at': key(now // 360)})
@@ -517,6 +545,7 @@ def install(ns):
             rows.append(row)
         saga = state.get('saga') or {}
         ns['out']({'success': True, 'saga': saga.get('line'),
+                   'player_wants': (state.get('player_wants') or {}).get('text'),
                    'earlier_sagas': [h['line'] for h in saga.get('history', [])],
                    'adventures': rows})
 
@@ -536,6 +565,7 @@ def install(ns):
                                'contradict them silently.'})
 
     ns['cmd_set_saga'] = set_saga
+    ns['cmd_set_player_wants'] = set_player_wants
     ns['cmd_add_adventure'] = add_adventure
     ns['cmd_update_adventure'] = update_adventure
     ns['cmd_check_readiness'] = check_readiness
@@ -550,6 +580,8 @@ def add_parsers(sub):
         return p
     p = campaign(sub.add_parser('set-saga', help="Set this storyline's saga line; the old one is kept"))
     p.add_argument('--line', required=True, help="One sentence: what this protagonist's story is about")
+    p = campaign(sub.add_parser('set-player-wants', help='Keep what the player asked for in the interview; the old answer is kept'))
+    p.add_argument('--text', required=True, help='Their answers, in their words')
     p = campaign(sub.add_parser('add-adventure', help='Record a pitch, adopt the adventure in play, or backfill a finished one'))
     p.add_argument('--title', help='Required unless --from-template (which defaults it to the template name)')
     p.add_argument('--from-template', help='Take up a prepared adventure template (starts it if waiting)')

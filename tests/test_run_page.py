@@ -90,3 +90,31 @@ def test_labels_are_read_however_they_are_marked():
                         "**The hero’s question:** x"))
     assert adventure_tools.run_page_gaps({'run_page': marked}) == []
     assert adventure_tools.run_page_gaps({'run_page': 'All about: x'})[0] == "Run page has no 'About' line"
+
+
+# -- what the player wants ----------------------------------------------------
+def test_player_wants_carries_to_the_next_adventure(world, tmp_path):
+    at, aid = start(world, tmp_path)
+    call('set-player-wants', **at, text='More sneaking. Dark, but funny.')
+    ended = call('update-adventure', **at, id=aid, status='concluded', outcome='Home.')
+    assert 'Passions' in ended['review']
+    assert call('get-context', **at, compact=True)['player_wants'] == 'More sneaking. Dark, but funny.'
+    out = call('set-player-wants', **at, text='More talking this time.')
+    assert out['previous'] == ['More sneaking. Dark, but funny.']
+    assert call('list-adventures', **at)['player_wants'] == 'More talking this time.'
+
+
+def test_player_wants_belongs_to_one_storyline(world):
+    c = world['campaign']
+    call('set-player-wants', campaign=c, pc=world['a'], text='Scares.')
+    assert call('get-context', campaign=c, pc=world['b'], compact=True)['player_wants'].startswith('NOT ASKED')
+
+
+def test_choosing_an_adventure_asks_for_the_interview(world):
+    at = dict(campaign=world['campaign'], pc=world['a'])
+    one = call('add-adventure', **at, title='One', pitch='x')['id']
+    assert 'four questions' in call('update-adventure', **at, id=one, status='chosen')['interview']
+    call('set-player-wants', **at, text='Scares.')
+    two = call('add-adventure', **at, title='Two', pitch='x')['id']
+    asked = call('update-adventure', **at, id=two, status='chosen')['interview']
+    assert 'Scares.' in asked and 'what is different' in asked
