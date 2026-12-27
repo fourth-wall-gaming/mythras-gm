@@ -384,9 +384,10 @@ set-scene --scene "The boathouse, after dark" \
 ```
 
 The plan comes back as `scene_plan` on `get-context`, `forecast` and `tick`, for
-you alone. Leave it out and `set-scene` still works, and answers with the
-agendas that have stood `still` and the `next_events` in the calendar. A game
-where the opposition stands still plays as one encounter after another.
+you alone. It needs a storyline (`create-storyline`). Leave the plan out and
+`set-scene` still works, and answers with the agendas that have stood `still` and
+the `next_events` in the calendar. A game where the opposition stands still plays
+as one encounter after another.
 
 It is a plan, and you may drop it the moment the player does something better.
 
@@ -1109,8 +1110,8 @@ NPC-versus-NPC, where nobody is being asked anything.
   advance** for two agendas that cannot both succeed, then `cascade`.
 - **The world is not waiting to be witnessed.** Run `tick` between scenes.
 - **Offscreen stays offscreen.** The opposition's plans, moved events and the run
-  page are never shown or hinted at. The player meets them when they arrive in
-  the story, or on asking out of character.
+  page's clues and pressure are never shown or hinted at. The player meets them
+  when they arrive in the story, or on asking out of character.
 
 - **Close the loop at session end.** For each NPC carrying a `doing`: either
   `set-doing --did "..."` because it moved, or leave it because it did not. No

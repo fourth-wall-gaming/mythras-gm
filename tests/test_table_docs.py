@@ -37,3 +37,15 @@ def test_the_example_page_passes_the_gate():
     page = section.split('```')[1]
     assert adventure_tools.run_page_gaps({'run_page': page}) == []
     assert len(page.split()) < 200
+
+
+def test_between_scenes_says_a_plan_needs_a_storyline():
+    section = text('mythras-gm', 'TABLE.md').split('### Between scenes', 1)[1].split('\n### ', 1)[0]
+    assert 'create-storyline' in section
+    assert 'create-storyline' in text('mythras-play', 'SKILL.md').split('At every scene change', 1)[1]
+
+
+def test_docs_agree_on_what_the_player_hears_of_the_run_page():
+    section = text('mythras-gm', 'SCENARIO.md').split('## How to run this', 1)[1].split('\n## ', 1)[0]
+    assert '**Clues** and **Pressure** stay with you' in ' '.join(section.split())
+    assert "run page's clues and pressure" in ' '.join(text('mythras-gm', 'TABLE.md').split())

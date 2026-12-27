@@ -86,6 +86,12 @@ def test_act_finished_is_reported_even_with_a_plan(world, tmp_path):
     assert 'act_finished' not in call('set-scene', **at, scene='One')
     call('fire-beat', **at, id=beat, outcome='played')
     assert call('set-scene', **at, scene='Two', opposition='x', toward='y')['act_finished']['act'] == 'I'
+    assert 'act_finished' not in call('set-scene', **at, scene='Three')
+    # A new event reopens the act, so finishing it again is news.
+    beat = call('add-beat', **at, agenda=ag, title='The reply', when='d8/day')['id']
+    assert 'act_finished' not in call('set-scene', **at, scene='Four')
+    call('fire-beat', **at, id=beat, outcome='played')
+    assert 'act_finished' in call('set-scene', **at, scene='Five')
 
 
 def test_ending_an_adventure_clears_the_plan(world, tmp_path):

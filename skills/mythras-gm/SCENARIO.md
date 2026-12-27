@@ -60,10 +60,11 @@ specific to that adventure, not defaults imposed on all future games.
 
 ## How to run this
 
-Each adventure gets one page of about 150 words, agreed in spirit with the player
-and written before the first scene. Save it with `update-adventure
---run-page-file PAGE.md`. It loads with every `get-context`, `forecast` and
-`tick`, so it survives a long session. The engine refuses more than 300 words.
+Each adventure gets one page of about 150 words, written before the first scene.
+Talk over the tone, the humor and the hero's question with the player. **Clues**
+and **Pressure** stay with you. Save it with `update-adventure --run-page-file
+PAGE.md`. It loads with every `get-context`, `forecast` and `tick`, so it
+survives a long session. The engine refuses more than 300 words.
 
 - **About:** what the story is about, in a sentence.
 - **Dwell on:** what description should keep returning to.

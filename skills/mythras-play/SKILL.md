@@ -52,7 +52,7 @@ wrong voice, because the wrong voice feels like competence.
 At every scene change, settle three things in silence: who has learned something,
 what the opposition does next, and which prepared scene we are heading for. Then
 `set-scene --scene ... --opposition ... --toward ...` (`$GM/TABLE.md`, "Between
-scenes").
+scenes"). The plan needs a storyline; without one, `create-storyline` first.
 
 Before any NPC speaks for the first time in a scene, `brief --id <npc>`. If it
 returns no notes, that NPC gets one line of business and no dialogue until you

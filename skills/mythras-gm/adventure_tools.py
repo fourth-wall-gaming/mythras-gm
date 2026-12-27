@@ -368,8 +368,11 @@ def install(ns):
             state['agenda_watch'] = watch
             beats = ns['_campaign_beats'](driver, campaign)
             done = act_check(ns['_campaign_arc'](driver, campaign, now), beats, now)
+            told = state.pop('act_reported', None)
+            if done:
+                state['act_reported'] = done['act']
             save(driver, s, state)
-        if done:
+        if done and done['act'] != told:  # once, or it becomes noise
             reply['act_finished'] = done
         if not planned:
             if old:
@@ -579,6 +582,7 @@ def install(ns):
                     a['arc'] = decode(s.get('myth-arc-json'), []) or a.get('arc', [])
                     a['ended_minute'] = now
                     state.pop('scene_plan', None)
+                    state.pop('act_reported', None)
                     st.raw_set(driver, 'myth-storyline', s['id'], 'myth-arc-json', '[]')
                     result['saga'] = (state.get('saga') or {}).get('line')
                     result['next'] = ('Downtime, then pitch the next adventure. Ask whether the '
