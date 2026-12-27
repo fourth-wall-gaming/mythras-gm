@@ -1,6 +1,6 @@
 # How to run this: interview, run page, and thinking between scenes
 
-**Status:** approved by Gully, 2026-12-26. Not built yet.
+**Status:** approved by Gully, 2026-12-26. Built on `feat/how-to-run-this`, not released.
 **Plan:** `docs/superpowers/plans/2026-12-26-how-to-run-this.md`
 **Touches:** `TABLE.md`, `SCENARIO.md`, `adventure_tools.py`, `mythras_gm.py`
 (`set-scene`), the `mythras-play` and `mythras-scenario` skills, tests
