@@ -21,9 +21,11 @@ and persistence model. For Mythras use the GM CLI and TypeDB.
    keep unchosen proposals outside live canon. If already selected, retain it.
    Record each pitch with `add-adventure` and mark the choice `chosen`. No
    saga line yet? Agree one sentence with the player and `set-saga`.
-3. **Briefly interview the player.** Establish the desired mix of magic, combat,
-   intrigue, exploration and mystery, plus tone and danger where unclear.
-   Reuse answers already given. Do this before deeper scenario preparation.
+3. **Interview the player.** The four questions in `SCENARIO.md`: what they want
+   more of, how dark and how funny, how closely to follow the scenario, and
+   whether they know the story already. Reuse answers already given
+   (`player_wants`) and ask what is different this time. Keep them with
+   `set-player-wants`, before deeper scenario preparation.
 4. **Build the conflict.** Name the PC's objective and relationships, a worthy
    antagonist, what they want and why, the concrete stake someone would kill
    for if pushed, their violence threshold, finite assets and next operation.
@@ -45,6 +47,7 @@ and persistence model. For Mythras use the GM CLI and TypeDB.
    agenda, beat and arc commands. Planned outcomes remain not-yet-true; do not
    establish intended future harm or grant knowledge of it. Advance agendas
    only for achieved steps and resolve uncertain attempts with actual rules.
+   Write the "How to run this" page and save it with `--run-page-file`.
    Read the saved state back and run the readiness check in `SCENARIO.md`.
    `update-adventure --status prepared --arc-file ... --plan LORE_IDS`, then
    `--status active` when it is ready.
@@ -58,7 +61,9 @@ and persistence model. For Mythras use the GM CLI and TypeDB.
    live model before resuming. After play reconcile actual outcomes and retire
    operations made impossible by victory, surrender or lost resources.
 9. **Conclude.** When the adventure's question is answered,
-   `update-adventure --status concluded --outcome ...`. Then downtime and the
+   `update-adventure --status concluded --outcome ...`. With the player, look at
+   which Passions moved, how the hero answered the adventure's question, and
+   whether the saga line still holds. Then downtime and the
    next pitch, never an unplanned extension.
 
 Keep the scenario prose in the campaign workspace and the live structure in

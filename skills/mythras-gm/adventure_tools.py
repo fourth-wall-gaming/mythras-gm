@@ -8,6 +8,9 @@ began or ended. Here each storyline keeps:
   which every adventure answers to;
 - its **adventures**, each moving pitch -> chosen -> prepared -> active ->
   concluded, with the outline kept after the adventure ends;
+- **what the player wants**, in their own words, carried to the next adventure;
+- each adventure's **run page**, about 150 words on how it should be played;
+- the **scene plan** made at each `set-scene`: what the opposition does next;
 - a **readiness gate**: a scenario taken from a text is refused play until its
   cast, agendas, timeline, facts and acts are records in the save;
 - a **fixed-history** check, because a storyline behind another one is playing
@@ -19,6 +22,7 @@ splits carry it without a schema change. No dice or PC decisions are made here.
 from __future__ import annotations
 
 import json
+import re
 
 from storyline_tools import CURRENT, decode
 
@@ -33,6 +37,48 @@ NEXT = {'proposed': {'chosen', 'declined'},
         'concluded': set(), 'abandoned': set()}
 ENDED = ('concluded', 'abandoned')
 SHOWN = 8  # fixed-history lines carried on tick; the command gives the rest
+RUN_PAGE_LABELS = ('About', 'Dwell on', 'Humor', 'Clues', 'Pressure', "The hero's question")
+STILL_AFTER = 3  # scene changes before an unmoved agenda is reported
+RUN_PAGE_WORDS = 300  # it is sent with every load, so it has to stay a page
+
+
+def run_page_from(path):
+    """The page's text. ValueError if there is nothing in it, or too much."""
+    with open(path, encoding='utf-8') as f:
+        text = f.read().strip()
+    words = len(text.split())
+    if not words:
+        raise ValueError(f'The run page {path} is empty')
+    if words > RUN_PAGE_WORDS:
+        raise ValueError(f'The run page is {words} words and rides on every load: '
+                         f'keep it under {RUN_PAGE_WORDS}, about 150 is right')
+    return text
+
+
+def run_page_gaps(a):
+    """What an adventure's run page still lacks, as plain lines."""
+    if not a.get('run_page'):
+        return ['No run page: update-adventure --run-page-file (SCENARIO.md, "How to run this")']
+    lines = [re.sub(r'^[\s#*\-]+', '', x).replace('\u2019', "'").lower()
+             for x in a['run_page'].splitlines()]
+    return [f"Run page has no '{label}' line" for label in RUN_PAGE_LABELS
+            if not any(re.match(re.escape(label.lower()) + r'(\W|$)', x) for x in lines)]
+
+
+def act_check(arc, beats, now):
+    """The act in play, once nothing dated in it is still to come. Else None."""
+    act = next((a for a in arc['acts'] if a['act'] == arc['now']), None)
+    if not act:
+        return None
+    inside = [b for b in beats if b.get('time_index') is not None
+              and act['index_from'] <= b['time_index'] <= act['index_to']]
+    waiting = [b for b in inside if b['status'] == 'pending']
+    if not inside or any(b['time_index'] >= now for b in waiting):
+        return None
+    return {'act': act['act'], 'title': act.get('title'),
+            'left_over': [b['title'] for b in waiting],
+            'guidance': 'Look again at the acts and events still to come: keep, move, rewrite '
+                        'or cancel. Has this changed what the major Non-Player Characters want?'}
 
 
 def install(ns):
@@ -67,6 +113,12 @@ def install(ns):
 
     def arc_from(path):
         return store().parse_arc(path)
+
+    def page_from(path):
+        try:
+            return run_page_from(path)
+        except (OSError, ValueError) as e:
+            ns['fail'](str(e))
 
     # -- fixed history --------------------------------------------------------
     def fixed(driver, s, lo_minute, hi_minute):
@@ -135,6 +187,7 @@ def install(ns):
             gaps.append('No act outline: update-adventure --arc-file')
         if not a.get('plan'):
             gaps.append('No Games Master plan lore: update-adventure --plan LORE_ID')
+        gaps += run_page_gaps(a)
         agendas = [x for x in ns['_campaign_agendas'](driver, campaign) if x['status'] == 'active']
         if not agendas:
             gaps.append('No active agendas: nobody in the book wants anything yet')
@@ -215,11 +268,20 @@ def install(ns):
         active = next((a for a in advs if a['status'] == 'active'), None)
         payload = {'saga': saga.get('line') or
                    'NO SAGA LINE. Agree one sentence with the player on what this '
-                   "protagonist's story is about: `set-saga --line ...`."}
+                   "protagonist's story is about: `set-saga --line ...`.",
+                   'player_wants': (state.get('player_wants') or {}).get('text') or
+                   'NOT ASKED. Ask before the next adventure starts (SCENARIO.md, the '
+                   'interview), then `set-player-wants --text ...`.'}
+        if state.get('scene_plan'):
+            payload['scene_plan'] = state['scene_plan']
         if active:
             payload['adventure'] = {'id': active['id'], 'title': active['title'],
                                     'since': key(active['started_minute'] // 360),
-                                    'pitch': active.get('pitch')}
+                                    'pitch': active.get('pitch'),
+                                    'run_page': active.get('run_page') or
+                                    'NO RUN PAGE. Write about 150 words on how to run this '
+                                    '(SCENARIO.md, "How to run this") and '
+                                    '`update-adventure --run-page-file`.'}
             if active.get('template'):
                 t = ns['_template_record'](driver, active['template'])
                 if t and t['status'] == 'spent':
@@ -260,25 +322,91 @@ def install(ns):
     ns['_fixed_summary'] = fixed_summary
 
     # -- commands -------------------------------------------------------------
-    def set_saga(args):
-        s = selected('set-saga')
+    def replace_line(command, name, field, value):
+        """Set one dated line of the storyline's state; returns the ones before it."""
+        s = selected(command)
         with ns['get_driver']() as driver:
             state = store().state(s)
-            old = state.get('saga')
+            old = state.get(name)
             history = (old or {}).get('history', [])
-            if old and old.get('line'):
-                history.append({'line': old['line'], 'set': old.get('set'),
+            if old and old.get(field):
+                history.append({field: old[field], 'set': old.get('set'),
                                 'replaced': ns['get_timestamp'](), 'at': key(s['myth-time-index'])})
-            state['saga'] = {'line': args.line, 'set': ns['get_timestamp'](),
-                             'at': key(s['myth-time-index']), 'history': history}
+            state[name] = {field: value, 'set': ns['get_timestamp'](),
+                           'at': key(s['myth-time-index']), 'history': history}
             save(driver, s, state)
-        ns['out']({'success': True, 'saga': args.line, 'previous': [h['line'] for h in history]})
+        return [h[field] for h in history]
+
+    def set_saga(args):
+        previous = replace_line('set-saga', 'saga', 'line', args.line)
+        ns['out']({'success': True, 'saga': args.line, 'previous': previous})
+
+    def plan_scene(args):
+        """Keep the plan made for a scene change; without one, say what is waiting."""
+        opposition, toward = ((getattr(args, f, None) or '').strip() for f in ('opposition', 'toward'))
+        planned = bool(opposition or toward)
+        s = selected('set-scene --opposition/--toward') if planned else CURRENT.get()
+        if not s:
+            return {}
+        campaign, now, reply = s['campaign'], s['myth-time-index'], {}
+        with ns['get_driver']() as driver:
+            state = store().state(s)
+            old = state.pop('scene_plan', None)
+            if planned:
+                state['scene_plan'] = {'opposition': opposition or None, 'toward': toward or None,
+                                       'at': key(now)}
+            seen, watch, still = state.get('agenda_watch', {}), {}, []
+            for ag in ns['_campaign_agendas'](driver, campaign):
+                if ag['status'] != 'active' or not ag['clock']['size']:
+                    continue
+                last, filled = seen.get(ag['id']), ag['clock']['filled']
+                scenes = last['scenes'] + 1 if last and last['filled'] == filled else 0
+                watch[ag['id']] = {'filled': filled, 'scenes': scenes}
+                if scenes >= STILL_AFTER:
+                    still.append({'id': ag['id'], 'title': ag['title'], 'holder': ag['holder'],
+                                  'clock': ag['clock'], 'scenes': scenes})
+            state['agenda_watch'] = watch
+            beats = ns['_campaign_beats'](driver, campaign)
+            done = act_check(ns['_campaign_arc'](driver, campaign, now), beats, now)
+            told = state.pop('act_reported', None)
+            if done:
+                state['act_reported'] = done['act']
+            save(driver, s, state)
+        if done and done['act'] != told:  # once, or it becomes noise
+            reply['act_finished'] = done
+        if not planned:
+            if old:
+                reply['dropped_plan'] = old
+            coming = sorted((b for b in beats if b['status'] == 'pending'
+                             and b.get('time_index') is not None and b['time_index'] >= now),
+                            key=lambda b: b['time_index'])
+            reply['still'] = still
+            reply['next_events'] = [{'id': b['id'], 'title': b['title'], 'when': key(b['time_index'])}
+                                    for b in coming[:3]]
+        return reply
+    ns['_plan_scene'] = plan_scene
+
+    def set_player_wants(args):
+        if not args.text.strip():
+            ns['fail']('--text is empty: write down what the player said')
+        previous = replace_line('set-player-wants', 'player_wants', 'text', args.text.strip())
+        ns['out']({'success': True, 'player_wants': args.text.strip(), 'previous': previous})
+
+    def interview(state):
+        wants = (state.get('player_wants') or {}).get('text')
+        if wants:
+            return (f'Last time the player asked for: {wants} Ask what is different '
+                    'this time, then set-player-wants if anything is.')
+        return ('Ask the player the four questions in SCENARIO.md, skipping what they '
+                'have already answered, then set-player-wants.')
 
     def add_adventure(args):
         s = selected('add-adventure')
         status = args.status
+        # Read before anything is written: taking up a template starts its clock.
+        page = page_from(args.run_page_file) if args.run_page_file else None
         if args.from_template:
-            return take_up(args, s)
+            return take_up(args, s, page)
         if not args.title:
             ns['fail']('add-adventure needs --title, or --from-template to take up a prepared adventure')
         if status not in ('proposed', 'active') + ENDED:
@@ -301,6 +429,8 @@ def install(ns):
                  'history': [{'status': status, 'real': ns['get_timestamp'](), 'at': key(s['myth-time-index'])}]}
             if args.source:
                 a['source'] = args.source
+            if page:
+                a['run_page'] = page
             if status == 'active':
                 if any(x['status'] == 'active' for x in advs):
                     ns['fail']('This storyline already has an adventure in play; conclude it first')
@@ -329,7 +459,7 @@ def install(ns):
             save(driver, s, state)
         ns['out']({'success': True, 'id': a['id'], 'title': a['title'], 'status': status})
 
-    def take_up(args, s):
+    def take_up(args, s, page):
         """A storyline takes up a template: it becomes this protagonist's adventure.
 
         The template's clock does not restart. A waiting one starts now; a
@@ -359,10 +489,13 @@ def install(ns):
                  'arc': arc_from(args.arc_file) if args.arc_file else [],
                  'history': [{'status': 'chosen', 'real': ns['get_timestamp'](),
                               'at': key(s['myth-time-index']), 'template': t['id']}]}
+            if page:
+                a['run_page'] = page
             advs.append(a)
             advs.sort(key=lambda x: (x.get('started_minute') is None, x.get('started_minute') or 0))
             save(driver, s, state)
         result = {'success': True, 'id': a['id'], 'title': title, 'status': 'chosen',
+                  'interview': interview(state),
                   'template': t['id'], 'joined': t['status'] if not started else 'started now'}
         if started:
             result['started'] = started
@@ -370,6 +503,7 @@ def install(ns):
 
     def update_adventure(args):
         s = selected('update-adventure')
+        page = page_from(args.run_page_file) if args.run_page_file else None
         with ns['get_driver']() as driver:
             st = store()
             state = st.state(s)
@@ -381,6 +515,8 @@ def install(ns):
             for field in ('source', 'read_back'):
                 if getattr(args, field) is not None:
                     a[field] = getattr(args, field).strip()
+            if page:
+                a['run_page'] = page
             if args.cast is not None:
                 a['cast'] = [x.strip() for x in args.cast.split(',') if x.strip()]
             if args.title is not None:
@@ -398,6 +534,8 @@ def install(ns):
                     ns['fail'](f"An adventure that is {a['status']} cannot become {to}; "
                                f"next: {', '.join(sorted(NEXT[a['status']])) or 'nothing (it has ended)'}")
                 now = st.minute(s)
+                if to == 'chosen':
+                    result['interview'] = interview(state)
                 if to == 'prepared':
                     if not a.get('arc'):
                         ns['fail']('Preparing needs the act outline: --arc-file (SCENARIO.md section 5)')
@@ -420,6 +558,8 @@ def install(ns):
                     else:
                         result['readiness'] += (' If this comes from a published or written '
                                                 'text, set --source: the gate is required.')
+                if to in ('prepared', 'active') and not a.get('source') and run_page_gaps(a):
+                    result['run_page'] = run_page_gaps(a)
                 if to == 'active':
                     if not (state.get('saga') or {}).get('line'):
                         ns['fail']('Set the saga line first (set-saga): an adventure answers to it')
@@ -441,10 +581,14 @@ def install(ns):
                     # Keep the outline as it stood at the end, revisions included.
                     a['arc'] = decode(s.get('myth-arc-json'), []) or a.get('arc', [])
                     a['ended_minute'] = now
+                    state.pop('scene_plan', None)
+                    state.pop('act_reported', None)
                     st.raw_set(driver, 'myth-storyline', s['id'], 'myth-arc-json', '[]')
                     result['saga'] = (state.get('saga') or {}).get('line')
                     result['next'] = ('Downtime, then pitch the next adventure. Ask whether the '
                                       'saga line still holds; set-saga revises it and keeps the old one.')
+                    result['review'] = ('With the player: which Passions moved, how the hero answered '
+                                        "the adventure's question, whether the saga line still holds.")
                 a['status'] = to
                 a.setdefault('history', []).append({'status': to, 'real': ns['get_timestamp'](),
                                                     'at': key(now // 360)})
@@ -461,11 +605,14 @@ def install(ns):
             row = {k: a.get(k) for k in ('id', 'title', 'status', 'pitch', 'outcome', 'plan', 'template', 'source')}
             row['from'] = key(a['started_minute'] // 360) if a.get('started_minute') is not None else None
             row['to'] = key(a['ended_minute'] // 360) if a.get('ended_minute') is not None else None
+            if args.full:
+                row['run_page'] = a.get('run_page')
             row['acts'] = (a.get('arc') if args.full else
                            [f"{x['act']}. {x['title']}" for x in a.get('arc', [])])
             rows.append(row)
         saga = state.get('saga') or {}
         ns['out']({'success': True, 'saga': saga.get('line'),
+                   'player_wants': (state.get('player_wants') or {}).get('text'),
                    'earlier_sagas': [h['line'] for h in saga.get('history', [])],
                    'adventures': rows})
 
@@ -485,6 +632,7 @@ def install(ns):
                                'contradict them silently.'})
 
     ns['cmd_set_saga'] = set_saga
+    ns['cmd_set_player_wants'] = set_player_wants
     ns['cmd_add_adventure'] = add_adventure
     ns['cmd_update_adventure'] = update_adventure
     ns['cmd_check_readiness'] = check_readiness
@@ -499,6 +647,8 @@ def add_parsers(sub):
         return p
     p = campaign(sub.add_parser('set-saga', help="Set this storyline's saga line; the old one is kept"))
     p.add_argument('--line', required=True, help="One sentence: what this protagonist's story is about")
+    p = campaign(sub.add_parser('set-player-wants', help='Keep what the player asked for in the interview; the old answer is kept'))
+    p.add_argument('--text', required=True, help='Their answers, in their words')
     p = campaign(sub.add_parser('add-adventure', help='Record a pitch, adopt the adventure in play, or backfill a finished one'))
     p.add_argument('--title', help='Required unless --from-template (which defaults it to the template name)')
     p.add_argument('--from-template', help='Take up a prepared adventure template (starts it if waiting)')
@@ -507,6 +657,7 @@ def add_parsers(sub):
     p.add_argument('--arc-file', help='Act outline (# ACT headings), as for update-storyline')
     p.add_argument('--plan', help='Comma-separated GM lore IDs holding the preparation')
     p.add_argument('--source', help='The published or written text it comes from; makes the readiness gate required')
+    p.add_argument('--run-page-file', help='How to run this: about 150 words (SCENARIO.md); rides on every load')
     p.add_argument('--started', help='Game date it began (adopting or backfilling)')
     p.add_argument('--ended', help='Game date it ended (backfilling)')
     p.add_argument('--outcome', help='What it settled (backfilling)')
@@ -519,11 +670,12 @@ def add_parsers(sub):
     p.add_argument('--plan', help='Comma-separated GM lore IDs to add')
     p.add_argument('--outcome', help='Required to conclude or abandon')
     p.add_argument('--source', help='The published or written text it comes from; makes the readiness gate required')
+    p.add_argument('--run-page-file', help='How to run this: about 150 words (SCENARIO.md); rides on every load')
     p.add_argument('--cast', help='Comma-separated character IDs in this scenario (default: every active NPC)')
     p.add_argument('--read-back', help='What was compared with the text, record by record; required to play a --source')
     p = campaign(sub.add_parser('check-readiness', help='What a published scenario still lacks in the save before play'))
     p.add_argument('--id', required=True, help='Adventure ID or exact title')
     p = campaign(sub.add_parser('list-adventures', help="This storyline's saga line and every adventure, past and pending"))
-    p.add_argument('--full', action='store_true', help='Include each kept act outline')
+    p.add_argument('--full', action='store_true', help='Include each kept act outline and run page')
     p = campaign(sub.add_parser('fixed-history', help='What other storylines have already made true in dates this one has not reached'))
     p.add_argument('--through', help='Look as far as this date (default: the furthest storyline clock)')

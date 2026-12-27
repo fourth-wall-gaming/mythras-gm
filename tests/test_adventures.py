@@ -190,8 +190,11 @@ def test_spent_template_flags_active_adventure(templated, arc):
 
 
 # -- the readiness gate for published scenarios --------------------------------
-def test_published_scenario_is_refused_until_loaded(world, arc):
+def test_published_scenario_is_refused_until_loaded(world, arc, tmp_path):
     import json
+    from test_run_page import PAGE
+    page = tmp_path / 'page.md'
+    page.write_text(PAGE)
     w = world; c = w['campaign']
     at = dict(campaign=c, pc=w['a'])
     call('set-saga', **at, line='A mage earns a name.')
@@ -204,7 +207,7 @@ def test_published_scenario_is_refused_until_loaded(world, arc):
     assert any('Default skills' in g and 'Shared host' in g for g in prep['gaps'])
     refused = call('update-adventure', **at, id=a, status='active', read_back='all of it', ok=False)
     for gap in ('Default skills', 'No actor notes', 'No active agendas', 'No dated beats',
-                'No facts', 'Nobody knows anything', 'No Games Master plan'):
+                'No facts', 'Nobody knows anything', 'No Games Master plan', 'No run page'):
         assert gap in refused['error'], gap
 
     call('update-character', **at, id=w['npc'], skills=json.dumps({'Stealth': 81}), actor_notes='Patient.')
@@ -216,7 +219,7 @@ def test_published_scenario_is_refused_until_loaded(world, arc):
     gaps = call('check-readiness', **at, id=a)['gaps']
     assert 'Nothing is dated in the first day of play' in gaps
     call('revise-beat', **at, id=late, when='d8/dusk')
-    call('update-adventure', **at, id=a, plan=lore, cast=w['npc'])
+    call('update-adventure', **at, id=a, plan=lore, cast=w['npc'], run_page_file=page)
     ready = call('check-readiness', **at, id=a)
     assert ready['gaps'] == [] and not ready['ready']  # nobody has opened the book beside it
     refused = call('update-adventure', **at, id=a, status='active', ok=False)

@@ -24,9 +24,17 @@ Player preferences and the selected genre determine the experience being built.
 
 A selected premise does not establish the desired style of play. Briefly ask
 what would make this adventure fun before designing its deeper cast and events.
-Use a conversational interview, usually one to three questions. Reuse answers
-already given; do not make the player repeat themselves or delay preparation
-with a generic questionnaire.
+Ask these four in conversation, skipping anything already answered:
+
+1. What do you want more of: fights, sneaking, talking, mystery, scares?
+2. How dark should it get, and how funny?
+3. How closely should I follow the scenario, and how much should I go where you go?
+4. Do you know this story already? If so, what may I change?
+
+A quick pick-up game gets the first two. Keep the answers in the player's own
+words with `set-player-wants --text "..."`. They stay with the storyline and come
+back on every load, so the next adventure starts from them and only asks what is
+different this time.
 
 Establish the desired mix of combat, intrigue/social play, exploration, mystery,
 magic or the current system's signature activities. These can overlap; ask which
@@ -49,6 +57,42 @@ Glass Hounds example: first arrival in a new city; freelance fantasy-agent tone;
 magic-heavy with many opportunities for spellcasting, a little fighting, active
 adversaries and a meaningful former-teacher relationship. These preferences are
 specific to that adventure, not defaults imposed on all future games.
+
+## How to run this
+
+Each adventure gets one page of about 150 words, written before the first scene.
+Talk over the tone, the humor and the hero's question with the player. **Clues**
+and **Pressure** stay with you. Save it with `update-adventure --run-page-file
+PAGE.md`. It loads with every `get-context`, `forecast` and `tick`, so it
+survives a long session. The engine refuses more than 300 words.
+
+- **About:** what the story is about, in a sentence.
+- **Dwell on:** what description should keep returning to.
+- **Humor:** how much, and where it comes from.
+- **Clues:** who holds them, and how little each person knows.
+- **Pressure:** who comes after the heroes if left alone.
+- **The hero's question:** what this story asks of this character. Take it from
+  the saga line and the Passions, and agree it with the player.
+
+Write leanings, and leave room for the exception. What the player wants is kept
+beside the page, so it is not repeated there. A made-up example:
+
+```
+**About:** a lighthouse keeper's family who have been lying to the village to
+keep it safe.
+**Dwell on:** light and what it falls on; hands at work; what people stop
+saying when a stranger walks in.
+**Humor:** dry, and mostly from the grandmother. It thins out after dark.
+**Clues:** the grandmother knows the whole story and will bargain for it. The
+son knows the lamp was out on one night. The village knows only that a boat
+was lost.
+**Pressure:** the salvage captain wants the wreck and has given the village
+three days. After that the captain's crew come up the hill.
+**The hero's question:** when is a lie a kindness?
+```
+
+A campaign's lasting tone belongs in its own `TABLE-ADDENDUM.md`; this page is
+for one adventure.
 
 ## 1. State the experience and dramatic problem
 
@@ -308,7 +352,8 @@ finite resources and first meaningful player action. Test refusal, authorities,
 negotiation, allies, early antagonist defeat and out-of-order investigation.
 Resolve contradictory dependencies and read saved records back. Do not say an
 adventure is ready merely because prose exists or a database accepts writes.
-Only then `update-adventure --status active`.
+Only then `update-adventure --status active`. An adventure without a run page
+gets a reminder; a published one is refused.
 
 ### Published and written scenarios: a required gate
 
@@ -328,7 +373,8 @@ loaded into the save **before the first scene**. Record the text with
    Planned outcomes stay not-yet-true.
 6. **Acts** in the arc file and a Games Master plan in lore. Mark there whatever
    you added that the text does not say.
-7. **The read-back.** Open the text beside `get-character`, `list-agendas`,
+7. **The run page**, with all six lines ("How to run this", above).
+8. **The read-back.** Open the text beside `get-character`, `list-agendas`,
    `forecast` and `list-facts`, compare them record by record, and write what
    you compared in `update-adventure --read-back`.
 
@@ -340,7 +386,9 @@ estimate a value the text prints.
 **End adventures.** When the dramatic question is answered, conclude the
 adventure with its outcome, even if loose threads remain. They become
 material for pitches, not a reason to widen the adventure as you play.
-Play downtime, ask whether the saga line still holds, then pitch again.
+With the player, look at which Passions moved and how the hero answered the
+adventure's question. Play downtime, ask whether the saga line still holds, then
+pitch again.
 
 When asked for a GM evaluation, show the entire design including secrets and
 weaknesses. Otherwise keep discoveries for play; do not require a spoiler review

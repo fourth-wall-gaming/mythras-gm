@@ -366,6 +366,44 @@ character's death, a faction changing sides, the mechanism of the setting's
 magic. Those exist in the catalog, and inventing a second version does not add
 to the story, it forks it.
 
+### Between scenes
+
+When a scene ends, and before you narrate the next, settle three things in
+silence:
+
+1. **Who has learned something**, and what do they now believe?
+2. **What does the opposition do next?** At least one of them acts.
+3. **Which prepared scene are we heading for**, and should its date move up?
+
+Save the answers with the scene change:
+
+```
+set-scene --scene "The boathouse, after dark" \
+          --opposition "Roman sends two men to watch the road" \
+          --toward "The boathouse"
+```
+
+The plan comes back as `scene_plan` on `get-context`, `forecast` and `tick`, for
+you alone. It needs a storyline (`create-storyline`). Leave the plan out and
+`set-scene` still works, and answers with the agendas that have stood `still` and
+the `next_events` in the calendar. A game where the opposition stands still plays
+as one encounter after another.
+
+It is a plan, and you may drop it the moment the player does something better.
+
+### Keeping it current
+
+| When | Look again at |
+|---|---|
+| Every scene change | The opposition's next move, agendas that moved, dates to bring forward |
+| The end of an act, or its question answered early (`act_finished` says when no dated event in it is left) | The acts and events still to come: keep, move, rewrite or cancel. Has this changed what the major Non-Player Characters want? |
+| A choice that sets two of the hero's Passions against each other | Record the choice, and apply the ruleset's own Passion rules (`search-rules`) |
+| The end of a session or an adventure | Passions, the hero's question and the saga line, with the player |
+
+**The hero's arc is a question, never a destination.** It is on the run page
+(`SCENARIO.md`, "How to run this"). Prepare situations that ask it. The player
+answers by what they do, and nobody writes the answer down in advance.
+
 ### When play genuinely leaves the plan — which is allowed
 
 The players will do something that makes the written story impossible. That is
@@ -687,30 +725,40 @@ they try things.
 Mechanics are never narrated. They appear in their own marked block, and prose
 never contains a number, a skill name, or a word from the rulebook.
 
-**Single roll** — an indented rule-block:
+**Every roll goes in a fenced code block**, one line for each person rolling, so
+the exchange aligns and can be stripped before it reaches the journal or the
+novelist:
 
 ```
-> ⟦ Gardwen · Insight (Hard 44) → 83 · failure ⟧
+Alexandros   Deceit   (102) → 82   success, higher
+Nurse        Insight   (40) →  7   success
 ```
 
-**Multi-line resolution** — attacks, effect offers, damage — a fenced block so
-the exchange aligns and can be stripped by one regex before it reaches the
-journal or the novelist:
+Attacks, effects and damage use the same block:
 
 ```
-Randall   Combat Style (Standard 78) → 44   success
-Bruiser   Parry        (Standard 55) → 61   failure
+Randall   Combat Style   (78) → 44   success
+Bruiser   Parry          (55) → 61   failure
 effects   2 to Randall
+```
+
+**A Passion that moves is shown at once**, in the block with the roll that moved
+it. `update-character --passions` and `improve-skill` return both values:
+
+```
+Passion   Look after my own   69 → 71
 ```
 
 Four rules that matter more than the glyphs:
 
 1. **No numbers, skill names or rules vocabulary in prose. No prose in the
    block.** Same wall as the style card's mechanics ban.
-2. **Order is always fiction → mechanics → fiction.** A beat never *ends* on a
-   mechanics block. The world gets the last word.
-3. **Fixed grammar**, so it can be checked by machine:
-   `⟦ ACTOR · SKILL (GRADE target) → ROLL · LEVEL ⟧`
+2. **Order is always fiction → mechanics → fiction.** The block sits between the
+   attempt and what comes of it. A beat never *ends* on a mechanics block. The
+   world gets the last word.
+3. **Fixed columns:** actor, skill, (target) → roll, level. The target is the
+   number after the grade is applied; name the grade when it is not Standard:
+   `(Hard 44)`.
 4. **Banned from table output entirely:** emoji, markdown tables, `###` headers,
    "OOC:" asides.
 
@@ -977,6 +1025,15 @@ Nothing in a card may contain a skill name, a number, or a rules word.
 NPCs are not scenery waiting to be visited. They hold agendas and act on their
 own clocks whether or not anyone is watching.
 
+### Clues and invented people
+
+- **Prefer the clues the scenario has**, held by the people it gives them to.
+- **Decide how little a person knows before anybody questions them.** A great
+  roll gets all of that, and no more.
+- **Invented people mostly add trouble or texture.** If one is about to open a
+  new way through the plot, use somebody from the scenario instead.
+- **If the hero runs ahead of the timetable, bring events forward.**
+
 ## 7. Special effects are the player's
 
 When the PC wins the differential, **offer the choice.** Do not choose for them.
@@ -1052,6 +1109,9 @@ NPC-versus-NPC, where nobody is being asked anything.
   `set-agenda-status` for what it did to the plan, `add-consequence` **declared in
   advance** for two agendas that cannot both succeed, then `cascade`.
 - **The world is not waiting to be witnessed.** Run `tick` between scenes.
+- **Offscreen stays offscreen.** The opposition's plans, moved events and the run
+  page's clues and pressure are never shown or hinted at. The player meets them
+  when they arrive in the story, or on asking out of character.
 
 - **Close the loop at session end.** For each NPC carrying a `doing`: either
   `set-doing --did "..."` because it moved, or leave it because it did not. No

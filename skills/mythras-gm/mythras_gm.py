@@ -8,7 +8,7 @@ is in mythras_engine.py. Every command prints a single JSON object.
 Campaign:
     create-campaign --name N [--description D] [--game-date D]
     get-campaign --campaign ID
-    set-scene --campaign ID --scene TEXT [--game-date D]
+    set-scene --campaign ID --scene TEXT [--game-date D] [--opposition TEXT] [--toward TEXT]
     list-campaigns
 
 Characters:
@@ -550,11 +550,13 @@ def cmd_update_campaign(args):
 
 
 def cmd_set_scene(args):
+    # First, so a plan with nowhere to live refuses before the scene changes.
+    plan = _plan_scene(args)
     with get_driver() as driver:
         _set_attr(driver, "myth-campaign", args.campaign, "myth-current-scene", args.scene)
         if args.game_date:
             _set_attr(driver, "myth-campaign", args.campaign, "myth-game-date", args.game_date)
-    out({"success": True})
+    out({"success": True, **plan})
 
 
 def cmd_list_campaigns(args):
@@ -1135,6 +1137,18 @@ MERGEABLE_JSON_ATTRS = ("myth-skills-json", "myth-passions-json",
                         "myth-extras-json", "myth-attributes-json")
 
 
+def _character_passions(driver, char_id):
+    """The stored Passions as a dict; {} for none, or for anything unreadable."""
+    c = _get_entity(driver, "myth-character", char_id, ["myth-passions-json"]) or {}
+    stored = c.get("myth-passions-json") or {}
+    if isinstance(stored, str):
+        try:
+            stored = json.loads(stored)
+        except ValueError:
+            stored = {}
+    return stored if isinstance(stored, dict) else {}
+
+
 def _merge_json_attr(driver, char_id, attr, incoming):
     """Merge an incoming JSON object into the stored one.
 
@@ -1183,7 +1197,9 @@ def cmd_update_character(args):
         "myth-luck-current": args.luck,
         "myth-experience-rolls": args.experience_rolls,
     }
+    passion_changes = []
     with get_driver() as driver:
+        before = _character_passions(driver, args.id) if args.passions else {}
         for attr in MERGEABLE_JSON_ATTRS:
             if updates.get(attr) is None:
                 continue
@@ -1203,6 +1219,12 @@ def cmd_update_character(args):
         for attr, val in numeric.items():
             if val is not None:
                 _set_attr(driver, "myth-character", args.id, attr, val, quote=False)
+        if args.passions:
+            # The table shows a Passion moving as it happens: both values.
+            after = _character_passions(driver, args.id)
+            passion_changes = [{"passion": n, "from": before.get(n), "to": after.get(n)}
+                               for n in dict.fromkeys([*before, *after])
+                               if before.get(n) != after.get(n)]
     # Validate the score as it now STANDS, not the fragment just sent -- else
     # appending one observation reports every other slot as missing.
     warnings = []
@@ -1216,6 +1238,8 @@ def cmd_update_character(args):
     payload = {"success": True, "id": args.id}
     if warnings:
         payload["score_warnings"] = warnings
+    if passion_changes:
+        payload["passion_changes"] = passion_changes
     out(payload)
 
 
@@ -6098,6 +6122,8 @@ def build_parser():
     s.add_argument("--campaign", help="defaults to $MYTHRAS_CAMPAIGN, or the only campaign in the database")
     s.add_argument("--scene", required=True)
     s.add_argument("--game-date")
+    s.add_argument("--opposition", help="GM only: what the opposition does next, and what it wants")
+    s.add_argument("--toward", help="GM only: the prepared scene or event this heads for")
 
     s = sub.add_parser("update-campaign",
                        help="Edit campaign name, premise, ruleset, game-date, "
