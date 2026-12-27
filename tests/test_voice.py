@@ -132,6 +132,14 @@ def test_mechanics_blocks_are_not_counted_as_prose(tmp_path):
     assert r["words_per_turn"]["max"] < 15
 
 
+def test_fenced_rolls_are_not_counted_as_prose(tmp_path):
+    r = va.audit(_transcript(
+        tmp_path,
+        "She looks at the water.\n\n```\nGardwen   Insight   (Hard 44) → 83   failure\n```\n\nNothing comes."))
+    # the mechanics block stripped
+    assert r["words_per_turn"]["max"] < 10
+
+
 def test_quoted_line_lengths_are_measured(tmp_path):
     long_line = " ".join(["word"] * 70)
     r = va.audit(_transcript(tmp_path, f'He said, "{long_line}"'))

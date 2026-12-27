@@ -777,10 +777,15 @@ select `--pc ID` or `--storyline NAME/ID` on play commands, or set
 `create-storyline`, `list-storylines`, `update-storyline` and `assign-storyline`
 manage local cursors; `assign-storyline-record` backfills existing records.
 The campaign high-water date never moves an inactive PC.
-`set-saga`, `add-adventure`, `update-adventure`, `check-readiness`,
+`set-saga`, `set-player-wants`, `add-adventure`, `update-adventure`, `check-readiness`,
 `list-adventures` and `fixed-history` hold each storyline's saga line and adventure lifecycle
 (STORYLINES.md, "Sagas and adventures"). `list-templates [--status S] [--near PC]`,
 `get-template`, `start-template [--at KEY]` and `add-adventure --from-template T`
 handle prepared adventures that belong to no storyline; `tick` starts them,
 spends them and reports `started_templates`, `spent_templates` and
 `unreachable_templates` (STORYLINES.md, "Adventure templates").
+`set-player-wants --text T` keeps the player's interview answers, and
+`--run-page-file PAGE.md` on `add-adventure` or `update-adventure` keeps the
+"How to run this" page (SCENARIO.md). `set-scene --opposition T --toward T` keeps
+the plan for the next scene (TABLE.md, "Between scenes"). All three come back on
+`get-context`, `forecast` and `tick`, for the Games Master only.
