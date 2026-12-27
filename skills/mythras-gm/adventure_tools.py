@@ -10,6 +10,7 @@ began or ended. Here each storyline keeps:
   concluded, with the outline kept after the adventure ends;
 - **what the player wants**, in their own words, carried to the next adventure;
 - each adventure's **run page**, about 150 words on how it should be played;
+- the **scene plan** made at each `set-scene`: what the opposition does next;
 - a **readiness gate**: a scenario taken from a text is refused play until its
   cast, agendas, timeline, facts and acts are records in the save;
 - a **fixed-history** check, because a storyline behind another one is playing
@@ -37,6 +38,7 @@ NEXT = {'proposed': {'chosen', 'declined'},
 ENDED = ('concluded', 'abandoned')
 SHOWN = 8  # fixed-history lines carried on tick; the command gives the rest
 RUN_PAGE_LABELS = ('About', 'Dwell on', 'Humor', 'Clues', 'Pressure', "The hero's question")
+STILL_AFTER = 3  # scene changes before an unmoved agenda is reported
 RUN_PAGE_WORDS = 300  # it is sent with every load, so it has to stay a page
 
 
@@ -61,6 +63,22 @@ def run_page_gaps(a):
              for x in a['run_page'].splitlines()]
     return [f"Run page has no '{label}' line" for label in RUN_PAGE_LABELS
             if not any(re.match(re.escape(label.lower()) + r'(\W|$)', x) for x in lines)]
+
+
+def act_check(arc, beats, now):
+    """The act in play, once nothing dated in it is still to come. Else None."""
+    act = next((a for a in arc['acts'] if a['act'] == arc['now']), None)
+    if not act:
+        return None
+    inside = [b for b in beats if b.get('time_index') is not None
+              and act['index_from'] <= b['time_index'] <= act['index_to']]
+    waiting = [b for b in inside if b['status'] == 'pending']
+    if not inside or any(b['time_index'] >= now for b in waiting):
+        return None
+    return {'act': act['act'], 'title': act.get('title'),
+            'left_over': [b['title'] for b in waiting],
+            'guidance': 'Look again at the acts and events still to come: keep, move, rewrite '
+                        'or cancel. Has this changed what the major Non-Player Characters want?'}
 
 
 def install(ns):
@@ -254,6 +272,8 @@ def install(ns):
                    'player_wants': (state.get('player_wants') or {}).get('text') or
                    'NOT ASKED. Ask before the next adventure starts (SCENARIO.md, the '
                    'interview), then `set-player-wants --text ...`.'}
+        if state.get('scene_plan'):
+            payload['scene_plan'] = state['scene_plan']
         if active:
             payload['adventure'] = {'id': active['id'], 'title': active['title'],
                                     'since': key(active['started_minute'] // 360),
@@ -320,6 +340,48 @@ def install(ns):
     def set_saga(args):
         previous = replace_line('set-saga', 'saga', 'line', args.line)
         ns['out']({'success': True, 'saga': args.line, 'previous': previous})
+
+    def plan_scene(args):
+        """Keep the plan made for a scene change; without one, say what is waiting."""
+        opposition, toward = ((getattr(args, f, None) or '').strip() for f in ('opposition', 'toward'))
+        planned = bool(opposition or toward)
+        s = selected('set-scene --opposition/--toward') if planned else CURRENT.get()
+        if not s:
+            return {}
+        campaign, now, reply = s['campaign'], s['myth-time-index'], {}
+        with ns['get_driver']() as driver:
+            state = store().state(s)
+            old = state.pop('scene_plan', None)
+            if planned:
+                state['scene_plan'] = {'opposition': opposition or None, 'toward': toward or None,
+                                       'at': key(now)}
+            seen, watch, still = state.get('agenda_watch', {}), {}, []
+            for ag in ns['_campaign_agendas'](driver, campaign):
+                if ag['status'] != 'active' or not ag['clock']['size']:
+                    continue
+                last, filled = seen.get(ag['id']), ag['clock']['filled']
+                scenes = last['scenes'] + 1 if last and last['filled'] == filled else 0
+                watch[ag['id']] = {'filled': filled, 'scenes': scenes}
+                if scenes >= STILL_AFTER:
+                    still.append({'id': ag['id'], 'title': ag['title'], 'holder': ag['holder'],
+                                  'clock': ag['clock'], 'scenes': scenes})
+            state['agenda_watch'] = watch
+            beats = ns['_campaign_beats'](driver, campaign)
+            done = act_check(ns['_campaign_arc'](driver, campaign, now), beats, now)
+            save(driver, s, state)
+        if done:
+            reply['act_finished'] = done
+        if not planned:
+            if old:
+                reply['dropped_plan'] = old
+            coming = sorted((b for b in beats if b['status'] == 'pending'
+                             and b.get('time_index') is not None and b['time_index'] >= now),
+                            key=lambda b: b['time_index'])
+            reply['still'] = still
+            reply['next_events'] = [{'id': b['id'], 'title': b['title'], 'when': key(b['time_index'])}
+                                    for b in coming[:3]]
+        return reply
+    ns['_plan_scene'] = plan_scene
 
     def set_player_wants(args):
         if not args.text.strip():
@@ -516,6 +578,7 @@ def install(ns):
                     # Keep the outline as it stood at the end, revisions included.
                     a['arc'] = decode(s.get('myth-arc-json'), []) or a.get('arc', [])
                     a['ended_minute'] = now
+                    state.pop('scene_plan', None)
                     st.raw_set(driver, 'myth-storyline', s['id'], 'myth-arc-json', '[]')
                     result['saga'] = (state.get('saga') or {}).get('line')
                     result['next'] = ('Downtime, then pitch the next adventure. Ask whether the '

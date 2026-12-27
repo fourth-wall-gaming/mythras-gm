@@ -977,6 +977,7 @@ def split_storyline(store, args):
         if args.scene is not None:
             fields['myth-current-scene'] = args.scene
         state = decode(fields.get('myth-storyline-state-json'), {})
+        state.pop('scene_plan', None)  # the plan was for the scene they are leaving
         state.setdefault('history_storylines', []).append({'id': source['id'], 'through_minute': store.minute(source)})
         fields['myth-storyline-state-json'] = json.dumps(state)
         attrs = []
