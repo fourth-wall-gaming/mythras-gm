@@ -118,3 +118,15 @@ def test_choosing_an_adventure_asks_for_the_interview(world):
     two = call('add-adventure', **at, title='Two', pitch='x')['id']
     asked = call('update-adventure', **at, id=two, status='chosen')['interview']
     assert 'Scares.' in asked and 'what is different' in asked
+
+
+# -- Passions ------------------------------------------------------------------
+def test_a_moved_passion_reports_both_values(world):
+    at = dict(campaign=world['campaign'], pc=world['a'], id=world['a'])
+    new = call('update-character', **at, passions='{"Look after my own": 69, "Fear Delphi": 50}')
+    assert {'passion': 'Look after my own', 'from': None, 'to': 69} in new['passion_changes']
+    out = call('update-character', **at, passions='{"Look after my own": 71}')
+    assert out['passion_changes'] == [{'passion': 'Look after my own', 'from': 69, 'to': 71}]
+    assert 'passion_changes' not in call('update-character', **at, passions='{"Look after my own": 71}')
+    gone = call('update-character', **at, passions='{"Look after my own": 71}', replace_json=True)
+    assert gone['passion_changes'] == [{'passion': 'Fear Delphi', 'from': 50, 'to': None}]
